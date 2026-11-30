@@ -8,6 +8,16 @@ While the project is on `0.x`, minor version bumps (`0.1 → 0.2`) may include b
 
 ## [Unreleased]
 
+## [2.17.1] - 2026-11-30
+
+### Security
+
+- **MinIO is patched against CVE-2026-41145, CVE-2026-40344 and CVE-2026-42600.** The pinned release (`RELEASE.2025-04-08T15-41-24Z`) is affected by all three, and Caddy sends `/storage/v1/object/*` straight to MinIO, so the first two were reachable from the internet. CVE-2026-41145: an upload in the unsigned-trailer streaming format could name an access key in the query string and be authorised as that key without any signature; access keys are not secret (every presigned URL carries one), so this was a write without the secret key. CVE-2026-40344: the Snowball auto-extract upload accepted that same format with a made-up signature and unpacked the tar into the bucket. CVE-2026-42600: the internode `ReadMultiple` call accepted `../` in its paths and could read files outside the drive; it needs the root credentials, so it is the least serious here. The fixes are in `minio/security-backports.patch`: the access key is now taken only from where the signature is checked (the `Authorization` header, or the query string for a presigned URL), an unsigned-trailer request without an `Authorization` header is anonymous, Snowball uploads in that format are signature-checked, and `ReadMultiple` refuses paths that leave the drive. Requests Onebase itself makes (presigned upload and download, the dashboard's signed calls, multipart uploads) are handled exactly as before. Only these three are fixed: other MinIO fixes published after April 2025 are not included.
+
+### Changed
+
+- **MinIO now runs from Onebase's own image, `ghcr.io/<owner>/onebase-minio`, built from source in CI.** Upstream MinIO is archived, publishes no fixes for the community edition, and its images have been removed from Docker Hub and quay.io, so `minio/minio:RELEASE.2025-04-08T15-41-24Z` could no longer be pulled at all: a fresh install failed, and a server only kept working because the image was already on its disk. `minio/Dockerfile` clones that same upstream release, applies the patch and builds the binary; `build.yml` builds and pushes the tag named in `docker-compose.yml` when GHCR does not have it yet, and never rebuilds a published tag. It is the same MinIO release on the same `minio-data` volume, so no data is converted and the Versions page shows the same version (`minio --version` adds `.hotfix.onebase`). The image has no `mc`, so the healthcheck now calls `/minio/health/live` with `curl`, which is the check `mc ready` made. Operators: upgrading recreates the MinIO container, a few seconds without storage during which uploads in flight fail. With Fleet Updater this happens in the infrastructure step; by hand, run `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --wait minio` after checking out the release. The server must be able to pull `onebase-minio` from GHCR the way it pulls `onebase-dashboard`. Rolling back to 2.17.0 works on a server that still has the old image on disk, and brings the three vulnerabilities back.
+
 ## [2.17.0] - 2026-11-19
 
 ### Added

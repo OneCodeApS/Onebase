@@ -135,6 +135,39 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The patched MinIO image (minio/Dockerfile). The tag named in docker-compose.yml
+      # decides: a tag GHCR already has is never rebuilt, so a published tag stays
+      # the same image on every server. Before the dashboard image, so a release
+      # is never tagged while its MinIO image is missing.
+      - name: Check whether the MinIO image is already published
+        id: minio
+        run: |
+          TAG=$(grep -oE 'onebase-minio:[A-Za-z0-9._-]+' docker-compose.yml | head -n1 | cut -d: -f2)
+          if [ -z "$TAG" ]; then
+            echo "::error::docker-compose.yml names no onebase-minio image tag"
+            exit 1
+          fi
+          IMG="$(echo "${REGISTRY}/${{ github.repository_owner }}/onebase-minio" | tr '[:upper:]' '[:lower:]'):${TAG}"
+          echo "image=$IMG" >> "$GITHUB_OUTPUT"
+          if docker manifest inspect "$IMG" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "$IMG is already published."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "$IMG is not published yet; building it."
+          fi
+
+      - name: Build and push MinIO image
+        if: steps.minio.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./minio
+          push: true
+          tags: ${{ steps.minio.outputs.image }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
       - name: Build and push dashboard image
         uses: docker/build-push-action@v6
         with:
