@@ -1,0 +1,137 @@
+From 5cdbe45dd6c820ea7849a50ec07aa31c60ead422 Mon Sep 17 00:00:00 2001
+From: patch <patch@local>
+Date: Fri, 27 Nov 2026 12:09:04 +0000
+Subject: [PATCH] Backport fixes for CVE-2026-41145, CVE-2026-40344,
+ CVE-2026-42600
+
+---
+ cmd/auth-handler.go        |  5 +++++
+ cmd/object-handlers.go     |  9 ++++++++-
+ cmd/signature-v4-parser.go | 27 +++++++++++++++++----------
+ cmd/xl-storage.go          | 13 +++++++++++++
+ 4 files changed, 43 insertions(+), 11 deletions(-)
+
+diff --git a/cmd/auth-handler.go b/cmd/auth-handler.go
+index 6e824e3..e6e8764 100644
+--- a/cmd/auth-handler.go
++++ b/cmd/auth-handler.go
+@@ -731,6 +731,11 @@ func isPutActionAllowed(ctx context.Context, atype authType, bucketName, objectN
+ 	case authTypeStreamingSigned, authTypePresigned, authTypeSigned, authTypeStreamingSignedTrailer:
+ 		cred, owner, s3Err = getReqAccessKeyV4(r, region, serviceS3)
+ 	case authTypeStreamingUnsignedTrailer:
++		// Only the Authorization header is signature-checked for this type, so a
++		// request without one is anonymous; never trust query-string credentials.
++		if !isRequestSignatureV4(r) {
++			break
++		}
+ 		cred, owner, s3Err = getReqAccessKeyV4(r, region, serviceS3)
+ 		if s3Err == ErrMissingFields {
+ 			// Could be anonymous. cred + owner is zero value.
+diff --git a/cmd/object-handlers.go b/cmd/object-handlers.go
+index 6542c46..3361751 100644
+--- a/cmd/object-handlers.go
++++ b/cmd/object-handlers.go
+@@ -2242,7 +2242,7 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
+ 	// if Content-Length is unknown/missing, deny the request
+ 	size := r.ContentLength
+ 	rAuthType := getRequestAuthType(r)
+-	if rAuthType == authTypeStreamingSigned || rAuthType == authTypeStreamingSignedTrailer {
++	if rAuthType == authTypeStreamingSigned || rAuthType == authTypeStreamingSignedTrailer || rAuthType == authTypeStreamingUnsignedTrailer {
+ 		if sizeStr, ok := r.Header[xhttp.AmzDecodedContentLength]; ok {
+ 			if sizeStr[0] == "" {
+ 				writeErrorResponse(ctx, w, errorCodes.ToAPIErr(ErrMissingContentLength), r.URL)
+@@ -2296,6 +2296,13 @@ func (api objectAPIHandlers) PutObjectExtractHandler(w http.ResponseWriter, r *h
+ 			writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Err), r.URL)
+ 			return
+ 		}
++	case authTypeStreamingUnsignedTrailer:
++		// Was missing: Snowball uploads with this type skipped signature checks (CVE-2026-40344).
++		reader, s3Err = newUnsignedV4ChunkedReader(r, true, r.Header.Get(xhttp.Authorization) != "")
++		if s3Err != ErrNone {
++			writeErrorResponse(ctx, w, errorCodes.ToAPIErr(s3Err), r.URL)
++			return
++		}
+ 	case authTypeSignedV2, authTypePresignedV2:
+ 		s3Err = isReqAuthenticatedV2(r)
+ 		if s3Err != ErrNone {
+diff --git a/cmd/signature-v4-parser.go b/cmd/signature-v4-parser.go
+index f6866cb..540b26b 100644
+--- a/cmd/signature-v4-parser.go
++++ b/cmd/signature-v4-parser.go
+@@ -50,18 +50,25 @@ func (c credentialHeader) getScope() string {
+ }
+ 
+ func getReqAccessKeyV4(r *http.Request, region string, stype serviceType) (auth.Credentials, bool, APIErrorCode) {
+-	ch, s3Err := parseCredentialHeader("Credential="+r.Form.Get(xhttp.AmzCredential), region, stype)
+-	if s3Err != ErrNone {
+-		// Strip off the Algorithm prefix.
+-		v4Auth := strings.TrimPrefix(r.Header.Get("Authorization"), signV4Algorithm)
+-		authFields := strings.Split(strings.TrimSpace(v4Auth), ",")
+-		if len(authFields) != 3 {
+-			return auth.Credentials{}, false, ErrMissingFields
+-		}
+-		ch, s3Err = parseCredentialHeader(authFields[0], region, stype)
++	// Take the access key from where the signature is verified: the Authorization
++	// header for header-signed requests, the query string only for presigned ones.
++	// Mixing the two let a request borrow another key's permissions (CVE-2026-40344/41145).
++	if !isRequestSignatureV4(r) {
++		ch, s3Err := parseCredentialHeader("Credential="+r.Form.Get(xhttp.AmzCredential), region, stype)
+ 		if s3Err != ErrNone {
+-			return auth.Credentials{}, false, s3Err
++			return auth.Credentials{}, false, ErrMissingFields
+ 		}
++		return checkKeyValid(r, ch.accessKey)
++	}
++	// Strip off the Algorithm prefix.
++	v4Auth := strings.TrimPrefix(r.Header.Get("Authorization"), signV4Algorithm)
++	authFields := strings.Split(strings.TrimSpace(v4Auth), ",")
++	if len(authFields) != 3 {
++		return auth.Credentials{}, false, ErrMissingFields
++	}
++	ch, s3Err := parseCredentialHeader(authFields[0], region, stype)
++	if s3Err != ErrNone {
++		return auth.Credentials{}, false, s3Err
+ 	}
+ 	return checkKeyValid(r, ch.accessKey)
+ }
+diff --git a/cmd/xl-storage.go b/cmd/xl-storage.go
+index 35d7ac7..b3770bd 100644
+--- a/cmd/xl-storage.go
++++ b/cmd/xl-storage.go
+@@ -784,6 +784,13 @@ func (s *xlStorage) DiskInfo(ctx context.Context, _ DiskInfoOptions) (info DiskI
+ // corresponding valid volume names on the backend in a platform
+ // compatible way for all operating systems. If volume is not found
+ // an error is generated.
++// isPathWithin reports whether p resolves to a location strictly inside dir,
++// so "../" elements in caller input cannot escape the drive (CVE-2026-42600).
++func isPathWithin(dir, p string) bool {
++	rel, err := filepath.Rel(filepath.Clean(filepath.FromSlash(dir)), filepath.Clean(filepath.FromSlash(p)))
++	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
++}
++
+ func (s *xlStorage) getVolDir(volume string) (string, error) {
+ 	if volume == "" || volume == "." || volume == ".." {
+ 		return "", errVolumeNotFound
+@@ -3195,6 +3202,9 @@ func (s *xlStorage) ReadMultiple(ctx context.Context, req ReadMultipleReq, resp
+ 	defer xioutil.SafeClose(resp)
+ 
+ 	volumeDir := pathJoin(s.drivePath, req.Bucket)
++	if !isPathWithin(s.drivePath, volumeDir) {
++		return errFileAccessDenied
++	}
+ 	found := 0
+ 	for _, f := range req.Files {
+ 		if contextCanceled(ctx) {
+@@ -3210,6 +3220,9 @@ func (s *xlStorage) ReadMultiple(ctx context.Context, req ReadMultipleReq, resp
+ 		var mt time.Time
+ 
+ 		fullPath := pathJoin(volumeDir, req.Prefix, f)
++		if !isPathWithin(volumeDir, fullPath) {
++			return errFileAccessDenied
++		}
+ 		w := xioutil.NewDeadlineWorker(globalDriveConfig.GetMaxTimeout())
+ 		if err := w.Run(func() (err error) {
+ 			if req.MetadataOnly {
+-- 
+2.43.0
+
