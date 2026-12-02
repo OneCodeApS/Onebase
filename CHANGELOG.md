@@ -8,6 +8,12 @@ While the project is on `0.x`, minor version bumps (`0.1 → 0.2`) may include b
 
 ## [Unreleased]
 
+## [2.17.2] - 2026-12-02
+
+### Fixed
+
+- **The Code tab of an edge function scrolls again.** Since 2.15.0 the editor was given `height: 100%` inside a page whose parents only have a minimum height, so the percentage resolved to "as tall as the code": the editor grew past its box, the box cut it off, and nothing could scroll, which left the lower part of a long function unreachable. The editor now carries its own height (the viewport minus the page chrome, at least 320px) and scrolls inside it. No operator action needed.
+
 ## [2.17.1] - 2026-11-30
 
 ### Security
