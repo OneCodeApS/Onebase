@@ -105,6 +105,7 @@ export type MicrosoftProfile = {
   oid: string;
   email: string;
   name?: string;
+  tid?: string;
 };
 
 function decodeIdTokenClaims(idToken: string): Record<string, unknown> {
@@ -123,5 +124,6 @@ export function profileFromIdToken(idToken: string): MicrosoftProfile {
   if (!oid || !email) {
     throw new Error("Microsoft id_token missing required claims (oid/email)");
   }
-  return { oid, email, name };
+  const tid = typeof claims.tid === "string" ? claims.tid : undefined;
+  return { oid, email, name, tid };
 }

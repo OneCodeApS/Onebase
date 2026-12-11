@@ -23,7 +23,11 @@ INSERT INTO _dashboard.rate_limits (area, max_attempts, window_seconds) VALUES
 	('magiclink',       10, 600),   -- 10 / 10 min
 	-- PUT /auth/v1/user. Keyed per user id rather than per IP: the endpoint is
 	-- authenticated, so the account is the meaningful subject.
-	('password_update',  5, 900);   -- 5 / 15 min
+	('password_update',  5, 900),   -- 5 / 15 min
+	-- End-user MCP connector. mcp_oauth is high because every user's token
+	-- request arrives from Anthropic's shared addresses.
+	('mcp_user',       120, 60),    -- 120 / min per connection
+	('mcp_oauth',      300, 60);    -- 300 / min per IP
 
 -- Fixed-window counters, one row per "<area>:<identifier>" key.
 CREATE TABLE _dashboard.rate_limit_hits (

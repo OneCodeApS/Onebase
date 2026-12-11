@@ -15,6 +15,11 @@ import {
 } from "@/lib/auth-users";
 import { isProviderEnabled } from "@/lib/auth-settings";
 import { corsPreflight, validateRedirectTarget, withCors } from "@/lib/cors";
+import { connectorUrls, getConnectorConfig } from "@/lib/mcp-connector/config";
+import { bindUser, pendingMatchesBrowser } from "@/lib/mcp-connector/connections";
+import { resolveConnectorLogin } from "@/lib/mcp-connector/login";
+import { errorPage } from "@/lib/mcp-connector/pages";
+import { parseConnectorState } from "@/lib/mcp-connector/pure";
 
 const METHODS = ["GET"] as const;
 
@@ -36,6 +41,41 @@ async function handler(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
   const state = req.nextUrl.searchParams.get("state") ?? "";
   const errParam = req.nextUrl.searchParams.get("error");
+
+  // End-user MCP connector login: a `<nonce>.mcp.<connection id>` state from
+  // /auth/v1/oauth/authorize, taken only while the connector is on. Any other
+  // state, or the connector off, falls through to the code below untouched.
+  const connectorState = parseConnectorState(state);
+  const connector = connectorState ? await getConnectorConfig() : null;
+  if (connectorState && connector) {
+    if (errParam || !code || connectorState.nonce !== req.cookies.get("auth_ms_nonce")?.value) {
+      return errorPage("The Microsoft sign-in did not complete. Start again from Claude.", 400);
+    }
+    // The nonce travels in the URL with the connection id; the browser token (set by
+    // authorize, never in a URL) proves this is the browser that started the flow.
+    // Checked before the code exchange, so a stranger's browser links no identity.
+    const expired = () => errorPage("This sign-in link has expired. Start again from Claude.", 400);
+    const browserToken = req.cookies.get("mcp_consent")?.value;
+    if (!browserToken || !(await pendingMatchesBrowser(connectorState.connectionId, browserToken))) {
+      return expired();
+    }
+    const login = await resolveConnectorLogin(code, connector.allowedTenantIds);
+    if (!login.ok) {
+      // One message for all three refusals: which one applied is not the visitor's business.
+      const refused = ["tenant_not_allowed", "user_not_found", "account_disabled"].includes(login.error);
+      return refused
+        ? errorPage("This account cannot connect. Ask your administrator if you think it should.", 403)
+        : errorPage("Signing in with Microsoft failed. Start again from Claude.", 502);
+    }
+    if (!(await bindUser(connectorState.connectionId, login.user.id, browserToken))) {
+      return expired();
+    }
+    const consentUrl = new URL(`${connectorUrls().base}/auth/v1/oauth/consent`);
+    consentUrl.searchParams.set("c", connectorState.connectionId);
+    const res = NextResponse.redirect(consentUrl);
+    res.cookies.delete({ name: "auth_ms_nonce", path: "/auth/v1/microsoft" });
+    return res;
+  }
 
   if (errParam) {
     return NextResponse.json(

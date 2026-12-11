@@ -24,6 +24,9 @@ const DEFAULTS: Record<string, { max_attempts: number; window_seconds: number }>
   // account is the meaningful subject, and an office behind one egress IP must
   // not burn through each other's budget.
   password_update: { max_attempts: 5, window_seconds: 900 },
+  mcp_user: { max_attempts: 120, window_seconds: 60 },
+  // High because every user's token request arrives from Anthropic's shared addresses.
+  mcp_oauth: { max_attempts: 300, window_seconds: 60 },
 };
 
 // Small per-process cache so we don't read config on every attempt. Config

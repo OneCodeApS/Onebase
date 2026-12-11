@@ -1,6 +1,6 @@
 {
   "name": "dashboard",
-  "version": "2.17.2",
+  "version": "2.18.0",
   "private": true,
   "scripts": {
     "dev": "next dev --webpack --disable-source-maps",
@@ -11,7 +11,8 @@
     "create-admin": "node --env-file-if-exists=.env.local ./scripts/create-admin.mjs",
     "loadtest:realtime": "node ./scripts/realtime-loadtest.mjs",
     "test:realtime-rls": "node ./scripts/realtime-rls-test.mjs",
-    "test:storage-check": "node ./scripts/storage-check-test.mjs"
+    "test:storage-check": "node ./scripts/storage-check-test.mjs",
+    "test:mcp-connector": "node ./scripts/mcp-connector-test.mjs"
   },
   "dependencies": {
     "@codemirror/lang-javascript": "^6.2.5",

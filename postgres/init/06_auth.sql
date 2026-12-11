@@ -55,6 +55,33 @@ CREATE TABLE auth.sessions (
 
 CREATE INDEX sessions_user_id_idx ON auth.sessions (user_id);
 
+-- End-user MCP connector grants (migration 0036). Codes and tokens are stored
+-- as sha256 hex only; ip is text because it comes from a forwarded header.
+CREATE TABLE auth.mcp_connections (
+	id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+	client_id           text NOT NULL,
+	redirect_uri        text NOT NULL,
+	resource            text,
+	code_challenge      text NOT NULL,
+	client_state        text,
+	user_id             uuid REFERENCES auth.users(id) ON DELETE CASCADE,
+	consent_token_hash  text,
+	code_hash           text UNIQUE,
+	code_expires_at     timestamptz,
+	code_used_at        timestamptz,
+	access_token_hash   text UNIQUE,
+	access_expires_at   timestamptz,
+	refresh_token_hash  text UNIQUE,
+	refresh_expires_at  timestamptz,
+	created_at          timestamptz NOT NULL DEFAULT now(),
+	last_used_at        timestamptz,
+	revoked_at          timestamptz,
+	user_agent          text,
+	ip                  text
+);
+
+CREATE INDEX mcp_connections_user_id_idx ON auth.mcp_connections (user_id);
+
 CREATE TABLE auth.magic_link_tokens (
 	id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 	user_id      uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,

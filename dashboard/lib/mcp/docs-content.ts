@@ -140,4 +140,29 @@ After any DDL, PostgREST needs a schema-cache reload (reload_postgrest_schema to
 
 Run the get_advisors tool for an instance-specific posture report.`,
   },
+  {
+    slug: "connector-tools",
+    title: "End-user tools (MCP connector)",
+    keywords: ["connector", "end user", "end-user", "tool", "claude", "mcp_connector", "expose", "input_schema", "rls"],
+    body: `An edge function can be a tool that the project's end users call from Claude through the end-user MCP connector (POST ${"$"}{API_PUBLIC_URL}/mcp/v1/user; opt-in via the mcp_connector setting, needs migration 0036). Each user signs in with Microsoft, and the tool runs as that user.
+
+Expose a function with deploy_function's mcp argument:
+  mcp: { "description": "Open orders for a customer",
+         "input_schema": { "type": "object", "properties": { "customer": { "type": "string" } }, "required": ["customer"] },
+         "read_only": true }
+input_schema is the JSON Schema of the tool's arguments and must have type "object". description (defaults to the function's description) and read_only (the readOnlyHint) are optional; no other keys are accepted. mcp: null withdraws the tool; leaving mcp out keeps what is stored. deploy_function always replaces the function's code, so setting or clearing mcp needs the code in the same call (a call with mcp and no code is refused); get_function returns the current code and mcp.
+
+A function is listed only while enabled is true, verify_jwt is true and min_role is anon or authenticated (never service_role). This is checked on every call, so disabling a function or clearing its mcp withdraws the tool at once.
+
+A call reaches the function as a POST whose JSON body is the tool's arguments, with an Authorization header carrying a short-lived JWT for the signed-in user (role authenticated), and ctx.user = { id, email, role: "authenticated" }. ctx.db.query runs as dashboard_admin with full database access and BYPASSES the user's row-level security: do not use it for the user's data. Call /rest/v1 (or /rpc/v1) with the forwarded header instead, so RLS decides what the user may see:
+
+  const args = await req.json();
+  const res = await fetch(ctx.env.API_URL + "/rest/v1/orders?customer=eq." + encodeURIComponent(args.customer),
+    { headers: { Authorization: req.headers.get("authorization") } });
+  return new Response(await res.text(), { status: res.status });
+
+(API_URL here is a function env var holding the URL get_api_url returns.)
+
+Limits: the tool result is the response body as text, cut at 50,000 characters. A body over 1 MiB, or one not finished within the function's timeout_ms (at most 60 seconds), gives an error instead. An HTTP status of 400 or more, or a thrown error, marks the result as an error.`,
+  },
 ];

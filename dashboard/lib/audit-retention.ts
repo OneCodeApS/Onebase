@@ -2,6 +2,7 @@ import { pool } from "./db";
 import { audit } from "./audit";
 import { getSetting } from "./settings";
 import { pruneRateLimitHits } from "./rate-limit";
+import { pruneConnections } from "./mcp-connector/connections";
 
 const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const FIRST_PRUNE_DELAY_MS = 30_000;
@@ -133,6 +134,9 @@ export function startAuditRetention(): void {
     // Same daily leader-run sweep also drops stale rate-limit counter rows.
     pruneRateLimitHits().catch((e) =>
       console.error("[rate-limit] hit-table prune failed", e),
+    );
+    pruneConnections().catch((e) =>
+      console.error("[mcp-connector] connection prune failed", e),
     );
   };
 
