@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import * as p from "../lib/mcp-connector/pure.ts";
+
+const good = { enabled: true, client_id: "claude-test",
+  redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
+  allowed_tenant_ids: ["11111111-1111-1111-1111-111111111111"] };
+
+test("config: valid row parses, defaults filled", () => {
+  const c = p.parseConnectorConfig(good);
+  assert.equal(c.clientId, "claude-test");
+  assert.equal(c.appName, "Onebase");
+  assert.equal(c.consent.allowLabel, "Allow");
+  assert.equal(c.consent.denyLabel, "Deny");
+});
+test("config: anything incomplete is off", () => {
+  for (const bad of [null, undefined, "x", {}, { ...good, enabled: false },
+    { ...good, client_id: "" }, { ...good, client_id: 7 },
+    { ...good, redirect_uris: "https://claude.ai/api/mcp/auth_callback" },
+    { ...good, redirect_uris: [] }, { ...good, redirect_uris: [5] },
+    { ...good, allowed_tenant_ids: [] }, { ...good, allowed_tenant_ids: undefined }]) {
+    assert.equal(p.parseConnectorConfig(bad), null);
+  }
+});
+test("config: optional fields override or fall back", () => {
+  const c = p.parseConnectorConfig({ ...good, app_name: "Example App", instructions: "Hi",
+    consent: { title: "T {app}", body: 5, allow_label: "Ja", deny_label: "" } });
+  assert.equal(c.appName, "Example App");
+  assert.equal(c.instructions, "Hi");
+  assert.equal(c.consent.title, "T {app}");
+  assert.equal(c.consent.body, "Claude will be able to act in {app} as {email}, with the rights this account already has.");
+  assert.equal(c.consent.allowLabel, "Ja");
+  assert.equal(c.consent.denyLabel, "Deny");
+  assert.equal(p.fillTemplate("{app}/{email}/{app}", { app: "A", email: "e" }), "A/e/A");
+});
+test("pkce: only the matching verifier passes", () => {
+  const verifier = "a".repeat(43);
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  assert.equal(p.verifyPkce(verifier, challenge), true);
+  assert.equal(p.verifyPkce("b".repeat(43), challenge), false);
+  const s256 = (v) => createHash("sha256").update(v).digest("base64url");
+  // Each out-of-range verifier is checked against its OWN challenge, so only the
+  // length/charset rule can make it fail.
+  for (const v of ["a".repeat(42), "a".repeat(129), "a".repeat(42) + "+", "a".repeat(42) + "=", "a".repeat(42) + " "]) {
+    assert.equal(p.verifyPkce(v, s256(v)), false, `rejects ${v.length}-char verifier ${v.slice(-1)}`);
+  }
+  for (const v of ["a".repeat(43), "a".repeat(128), "aA0._~-".repeat(7)]) {
+    assert.equal(p.verifyPkce(v, s256(v)), true, `accepts ${v.length}-char verifier`);
+  }
+  assert.equal(p.verifyPkce(verifier, ""), false);
+});
+test("state: connector state round-trips, today's state is not mistaken for it", () => {
+  const s = p.encodeConnectorState("abc123", "0b0e7c1e-0000-4000-8000-000000000001");
+  assert.deepEqual(p.parseConnectorState(s),
+    { nonce: "abc123", connectionId: "0b0e7c1e-0000-4000-8000-000000000001" });
+  assert.equal(p.parseConnectorState("abc123.aHR0cHM6Ly9hcHA"), null); // nonce.base64url(return_to)
+  assert.equal(p.parseConnectorState("abc123."), null);
+  assert.equal(p.parseConnectorState(""), null);
+  assert.equal(p.parseConnectorState("abc123.mcp.not-a-uuid"), null);
+});
+test("tenant: case-insensitive match, missing tid refused", () => {
+  assert.equal(p.tenantAllowed("ABCDEF00-0000-0000-0000-000000000000", ["abcdef00-0000-0000-0000-000000000000"]), true);
+  assert.equal(p.tenantAllowed(undefined, ["abcdef00-0000-0000-0000-000000000000"]), false);
+  assert.equal(p.tenantAllowed("x", []), false);
+});
+test("tokens: prefixed, 64 hex chars, hashed with sha256", () => {
+  const t = p.newToken("access");
+  assert.match(t, /^ob_mcpa_[0-9a-f]{64}$/);
+  assert.equal(p.hashToken("x"), createHash("sha256").update("x").digest("hex"));
+});
+test("missing schema object: only 42P01 and 42703", () => {
+  assert.equal(p.isMissingSchemaObject({ code: "42P01" }), true);
+  assert.equal(p.isMissingSchemaObject({ code: "42703" }), true);
+  assert.equal(p.isMissingSchemaObject({ code: "23505" }), false);
+  assert.equal(p.isMissingSchemaObject(new Error("x")), false);
+});
+test("truncate: cut at the limit with a note", () => {
+  assert.equal(p.truncateResult("abc"), "abc");
+  const out = p.truncateResult("x".repeat(60_000));
+  assert.equal(out.startsWith("x".repeat(50_000)), true);
+  assert.match(out, /truncated at 50000 of 60000 characters/);
+});
+test("html: the five characters are escaped", () => {
+  assert.equal(p.escapeHtml(`<a href="x">&'</a>`), "&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;");
+});

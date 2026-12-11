@@ -22,7 +22,7 @@ const ACCESS_TOKEN_TTL = 60 * 60; // 1 hour
 export async function signAccessToken(user: {
   id: string;
   email: string;
-}): Promise<{ token: string; expiresIn: number }> {
+}, ttlSeconds: number = ACCESS_TOKEN_TTL): Promise<{ token: string; expiresIn: number }> {
   const token = await new SignJWT({
     sub: user.id,
     email: user.email,
@@ -30,9 +30,9 @@ export async function signAccessToken(user: {
   })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
     .setIssuedAt()
-    .setExpirationTime(`${ACCESS_TOKEN_TTL}s`)
+    .setExpirationTime(`${ttlSeconds}s`)
     .sign(jwtSecret());
-  return { token, expiresIn: ACCESS_TOKEN_TTL };
+  return { token, expiresIn: ttlSeconds };
 }
 
 export async function verifyAccessToken(token: string): Promise<AccessClaims> {

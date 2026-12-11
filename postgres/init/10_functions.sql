@@ -27,7 +27,9 @@ CREATE TABLE _dashboard.functions (
 	              CHECK (min_role IN ('anon', 'authenticated', 'service_role')),
 	created_at    timestamptz NOT NULL DEFAULT now(),
 	updated_at    timestamptz NOT NULL DEFAULT now(),
-	updated_by    uuid REFERENCES _dashboard.users(id) ON DELETE SET NULL
+	updated_by    uuid REFERENCES _dashboard.users(id) ON DELETE SET NULL,
+	-- Opt-in for exposing the function as an end-user MCP connector tool (migration 0036).
+	mcp           jsonb
 );
 
 GRANT ALL ON _dashboard.functions TO dashboard_admin;

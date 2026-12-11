@@ -1,5 +1,7 @@
 import { touchLastUsed, verifyToken } from "@/lib/access-tokens";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { clientIp, originAllowed, rpcError } from "@/lib/mcp/http";
+import { operatorHost } from "@/lib/mcp/registry";
 import { handleMcpMessage, type JsonRpcResponse } from "@/lib/mcp/server";
 
 // MCP endpoint — Streamable HTTP transport in stateless mode. Lives on the
@@ -10,33 +12,6 @@ import { handleMcpMessage, type JsonRpcResponse } from "@/lib/mcp/server";
 // Stateless means: no Mcp-Session-Id, no server-initiated SSE stream, every
 // POST self-contained. That keeps the endpoint replica-safe behind Caddy's
 // load balancing with zero session affinity.
-
-function rpcError(code: number, message: string): JsonRpcResponse {
-  return { jsonrpc: "2.0", id: null, error: { code, message } };
-}
-
-function clientIp(req: Request): string | null {
-  const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0].trim();
-  return req.headers.get("x-real-ip");
-}
-
-// MCP clients are non-browser processes and send no Origin header. If one IS
-// present, require it to match our own hosts — stops DNS-rebinding and
-// browser-based callers (which would be cross-origin anyway; there is no CORS
-// on this route by design).
-function originAllowed(origin: string): boolean {
-  const own = [process.env.API_PUBLIC_URL, process.env.DASHBOARD_PUBLIC_URL]
-    .filter(Boolean)
-    .map((u) => {
-      try {
-        return new URL(u as string).origin;
-      } catch {
-        return null;
-      }
-    });
-  return own.includes(origin);
-}
 
 export async function POST(req: Request) {
   const origin = req.headers.get("origin");
@@ -82,7 +57,7 @@ export async function POST(req: Request) {
 
   const responses: JsonRpcResponse[] = [];
   for (const msg of messages) {
-    const r = await handleMcpMessage(msg, ctx);
+    const r = await handleMcpMessage(msg, operatorHost(ctx));
     if (r !== null) responses.push(r);
   }
 

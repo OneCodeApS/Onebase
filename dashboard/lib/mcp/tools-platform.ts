@@ -17,6 +17,8 @@ import {
   type Visibility,
 } from "../storage";
 import { minio } from "../minio";
+import { getFunctionMcp, setFunctionMcp, validateMcpMeta } from "../mcp-connector/tools";
+import { isMissingSchemaObject } from "../mcp-connector/pure";
 import { confirmationRequest, verifyConfirmToken } from "./confirm";
 import { wrapUntrusted } from "./untrusted";
 import type { ToolDef } from "./types";
@@ -66,6 +68,8 @@ export const platformTools: ToolDef[] = [
     handler: async (args) => {
       const fn = await getFunction(String(args.name ?? ""));
       if (!fn) return { text: "Function not found", isError: true };
+      // undefined before migration 0036: the field is left out, as before.
+      const mcp = await getFunctionMcp(fn.name);
       const safe = {
         name: fn.name,
         description: fn.description,
@@ -75,6 +79,7 @@ export const platformTools: ToolDef[] = [
         timeout_ms: fn.timeout_ms,
         env_keys: Object.keys(fn.env ?? {}),
         updated_at: fn.updated_at,
+        ...(mcp !== undefined ? { mcp } : {}),
         code: fn.code,
       };
       return { text: wrapUntrusted(`Edge function "${fn.name}":`, safe) };
@@ -97,6 +102,11 @@ export const platformTools: ToolDef[] = [
         verify_jwt: { type: "boolean" },
         min_role: { type: "string", enum: [...MIN_ROLES] },
         timeout_ms: { type: "number", description: "5000–60000." },
+        mcp: {
+          type: "object",
+          description:
+            "End-user connector tool metadata: { description, input_schema, read_only }. null removes the function from the connector. Send the function's code in the same call, because deploy_function always replaces it.",
+        },
       },
       required: ["name", "code"],
     },
@@ -117,6 +127,18 @@ export const platformTools: ToolDef[] = [
       const timeout = args.timeout_ms !== undefined ? Number(args.timeout_ms) : undefined;
       if (timeout !== undefined && (!Number.isInteger(timeout) || timeout < 5000 || timeout > 60000)) {
         return { text: "timeout_ms must be an integer between 5000 and 60000", isError: true };
+      }
+      // Omitted leaves the stored metadata alone; null clears it.
+      if (args.mcp !== undefined) {
+        // Without code the update below would store an empty body: refuse rather than guess.
+        if (typeof args.code !== "string") {
+          return {
+            text: "deploy_function replaces the function's code, so send the code together with mcp. get_function returns the current code.",
+            isError: true,
+          };
+        }
+        const mcpError = args.mcp === null ? null : validateMcpMeta(args.mcp);
+        if (mcpError) return { text: mcpError, isError: true };
       }
 
       const existing = await getFunction(name);
@@ -140,6 +162,15 @@ export const platformTools: ToolDef[] = [
         },
         ctx.auth.userId,
       );
+      // After the save: setFunctionMcp silently matches nothing for a missing function.
+      if (args.mcp !== undefined) {
+        try {
+          await setFunctionMcp(name, args.mcp as Record<string, unknown> | null);
+        } catch (e) {
+          if (!isMissingSchemaObject(e)) throw e;
+          return { text: "Tool metadata needs migration 0036 (the function itself was saved).", isError: true };
+        }
+      }
       return {
         text: `Function "${name}" ${existing ? "updated" : "created"}. Invoke it at POST /functions/v1/${name}.`,
       };

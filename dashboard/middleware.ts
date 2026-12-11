@@ -77,6 +77,14 @@ function isMcpApi(pathname: string): boolean {
   return pathname === "/mcp/v1" || pathname.startsWith("/mcp/v1/");
 }
 
+// Discovery documents of the end-user MCP connector. The route answers 404
+// itself unless the connector is on and the host is the API host.
+function isConnectorDiscovery(pathname: string): boolean {
+  return ["oauth-protected-resource", "oauth-authorization-server", "openid-configuration"].some(
+    (name) => pathname === `/.well-known/${name}` || pathname.startsWith(`/.well-known/${name}/`),
+  );
+}
+
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
@@ -86,7 +94,8 @@ export async function middleware(req: NextRequest) {
     isRealtimeApi(pathname) ||
     isFunctionsApi(pathname) ||
     isStorageApi(pathname) ||
-    isMcpApi(pathname)
+    isMcpApi(pathname) ||
+    isConnectorDiscovery(pathname)
   ) {
     return NextResponse.next();
   }
