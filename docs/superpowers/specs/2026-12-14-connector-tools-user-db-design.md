@@ -99,7 +99,9 @@ one at the connector.
 
 The connector guide's "What the function receives" and its warning, the starter
 code and the help line of the function editor, the operator MCP's documentation
-text, the connection note in the operations guide, the changelog. Version 2.20.0.
+text, the connection note in the operations guide, the changelog. Version 2.20.0,
+changed by the owner on 2026-12-14: released together with the settings page as
+2.19.0, which had not been released yet.
 
 ## Changed after the final review (2026-12-14)
 

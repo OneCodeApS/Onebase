@@ -318,7 +318,7 @@ already does: any signed-in user of the app can call the same function at
 |---|---|---|
 | `input_schema` | yes | The JSON Schema of the tool's arguments. Must be an object with `"type": "object"` |
 | `description` | no | What the tool does, for Claude. When missing or empty, the function's own description is used |
-| `read_only` | no | `true` marks the tool as read-only to Claude (the `readOnlyHint` annotation) and, from 2.20.0, makes `ctx.userDb` refuse writes in a call through the connector; see [Reading the database as the user](#reading-the-database-as-the-user). Default `false` |
+| `read_only` | no | `true` marks the tool as read-only to Claude (the `readOnlyHint` annotation) and, from 2.19.0, makes `ctx.userDb` refuse writes in a call through the connector; see [Reading the database as the user](#reading-the-database-as-the-user). Default `false` |
 
 **With `deploy_function`.** The operator MCP tool `deploy_function` takes an
 optional `mcp` argument: the object to set it, `null` to remove the function from
@@ -361,17 +361,17 @@ A tool call reaches the function as a `POST`:
   Anyone who calls `/functions/v1/<name>` directly can send the same header, so a
   function must never base an access decision on it;
 - `ctx.user` is `{ id, email, role: "authenticated" }` for the connected user;
-- `ctx.userDb.query(sql, params)` runs a query as the connected user (from 2.20.0;
+- `ctx.userDb.query(sql, params)` runs a query as the connected user (from 2.19.0;
   see [Reading the database as the user](#reading-the-database-as-the-user)).
 
 The arguments come from the model. Check them as you would any input from outside.
 
-> **`ctx.db.query` is refused in a tool call (from 2.20.0).** `ctx.db` runs as
+> **`ctx.db.query` is refused in a tool call (from 2.19.0).** `ctx.db` runs as
 > `dashboard_admin`, with full access to the database, and bypasses row-level
 > security: a tool that read the user's data through it would show every row to
 > every connected person, whatever their rights in the app. Through the connector
 > the call therefore fails with a message that names `ctx.userDb`. A tool written
-> for 2.18 or 2.19 that uses `ctx.db.query` must switch to `ctx.userDb.query`, or
+> for 2.18 that uses `ctx.db.query` must switch to `ctx.userDb.query`, or
 > to `/rest/v1` (or `/rpc/v1`) with the `Authorization` header it received, as in
 > the example below.
 >
