@@ -89,6 +89,19 @@ export default async function McpConnectorPage() {
           <dt className="text-neutral-400">Client secret</dt>
           <dd className="text-neutral-200">Leave empty.</dd>
         </dl>
+        {reason === null ? (
+          <a
+            href="/admin/mcp-connector/guide"
+            download
+            className="mt-4 inline-block rounded border border-neutral-700 px-3 py-1 text-sm text-neutral-300 hover:bg-neutral-800"
+          >
+            Download guide for your customer (Danish)
+          </a>
+        ) : (
+          <p className="mt-4 text-sm text-neutral-500">
+            The guide for your customer can be downloaded once the connector is on.
+          </p>
+        )}
       </Card>
 
       <Card padded className="mt-6">

@@ -291,6 +291,16 @@ Each person then connects the connector from their own Claude settings. Their
 browser goes to the Microsoft sign-in, then to the consent page, and back to
 Claude.
 
+**A guide for your customer (from 2.19.0).** When the connector is on, the "Enter
+in Claude" card has a button "Download guide for your customer (Danish)". It
+downloads one HTML file, in Danish, generated from the saved settings: what the
+owner of the customer's Claude organization enters (name, address, client ID, an
+empty client secret), what their Entra administrator can set up (the allowed
+tenants, the Microsoft app's ID, requiring user assignment, admin consent), the
+steps for each person, the current tools, and what to do when something goes
+wrong. It holds no secret. Open it in a browser to print it or save it as PDF,
+and download it again after changing the settings.
+
 ## Writing a tool
 
 ### What makes a function a tool
