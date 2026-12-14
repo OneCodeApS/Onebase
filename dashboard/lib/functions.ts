@@ -1,5 +1,6 @@
 import { pool } from "./db";
 import { getEnvForFunction } from "./function-env";
+import { userDbQuery } from "./user-db";
 import { audit } from "./audit";
 
 export type EdgeFunction = {
@@ -124,6 +125,9 @@ function defaultStarterCode(name: string): string {
 //                   null when verify_jwt is off or cron-triggered.
 //   ctx.db.query  — Postgres query, runs as dashboard_admin.
 //                   Example: await ctx.db.query("SELECT 1")
+//   ctx.userDb.query — Postgres query as the caller: their role and
+//                   row-level security. Needs verify_jwt.
+//                   Example: await ctx.userDb.query("SELECT * FROM notes WHERE id = $1", [id])
 //   fetch, Response, URL, Headers, crypto — Web standards.
 // Return a Response or any JSON-serializable value.
 
@@ -239,10 +243,22 @@ export type ExecResult =
   | { ok: true; response: Response; durationMs: number }
   | { ok: false; error: string; durationMs: number };
 
+export type ExecOptions = {
+  // The caller's verified JWT payload, for ctx.userDb. Without it the claims
+  // are built from `caller`.
+  claims?: Record<string, unknown>;
+  // Set when the function runs as a tool of the end-user MCP connector.
+  connector?: { readOnly: boolean };
+};
+
+const CONNECTOR_DB_REFUSED =
+  "ctx.db is not available to a tool called through the MCP connector, because it bypasses the connected user's row-level security. Use ctx.userDb.query(sql, params): it runs as the connected user.";
+
 export async function executeFunction(
   fn: EdgeFunction,
   req: Request,
   caller: FunctionCaller | null = null,
+  opts: ExecOptions = {},
 ): Promise<ExecResult> {
   const started = Date.now();
   try {
@@ -261,8 +277,29 @@ export async function executeFunction(
       env,
       user: caller,
       db: {
+        // Admin, as always. Only a connector tool call is refused: there the
+        // promise is "with the connected user's own rights".
+        query: opts.connector
+          ? async () => {
+              throw new Error(CONNECTOR_DB_REFUSED);
+            }
+          : (sql: string, params?: unknown[]) =>
+              pool().query(sql, params as unknown[] | undefined),
+      },
+      // As the caller, under the tables' row-level security. Read-only for a
+      // connector tool marked read_only.
+      userDb: {
         query: (sql: string, params?: unknown[]) =>
-          pool().query(sql, params as unknown[] | undefined),
+          userDbQuery(
+            {
+              caller,
+              claims: opts.claims,
+              readOnly: opts.connector?.readOnly === true,
+              timeoutMs: fn.timeout_ms,
+            },
+            sql,
+            params,
+          ),
       },
     };
 

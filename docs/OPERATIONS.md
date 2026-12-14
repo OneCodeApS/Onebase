@@ -474,7 +474,10 @@ connections that must bypass PgBouncer) is tiny and constant:
 - a small pool (≤10) of `authenticator` connections **only if** any table uses realtime
   **authorized mode** — these run the per-subscriber RLS check
   (`REALTIME_RLS_DATABASE_URL`, `dashboard/lib/realtime-rls.ts`). The pool stays empty when no
-  authorized-mode table is streaming.
+  authorized-mode table is streaming, plus
+- a second small pool (≤5 per dashboard replica) of `authenticator` connections **only if** an
+  edge function calls `ctx.userDb` (the same `REALTIME_RLS_DATABASE_URL`,
+  `dashboard/lib/user-db.ts`). It is created on the first such call.
 
 > **Realtime confidentiality (basic vs authorized).** A table's realtime mode (Admin →
 > Realtime) decides whether RLS filters the stream. **Basic** broadcasts every change to all

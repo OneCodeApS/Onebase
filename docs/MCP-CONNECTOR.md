@@ -318,7 +318,7 @@ already does: any signed-in user of the app can call the same function at
 |---|---|---|
 | `input_schema` | yes | The JSON Schema of the tool's arguments. Must be an object with `"type": "object"` |
 | `description` | no | What the tool does, for Claude. When missing or empty, the function's own description is used |
-| `read_only` | no | `true` marks the tool as read-only to Claude (the `readOnlyHint` annotation). Default `false` |
+| `read_only` | no | `true` marks the tool as read-only to Claude (the `readOnlyHint` annotation) and, from 2.20.0, makes `ctx.userDb` refuse writes in it; see [Reading the database as the user](#reading-the-database-as-the-user). Default `false` |
 
 **With `deploy_function`.** The operator MCP tool `deploy_function` takes an
 optional `mcp` argument: the object to set it, `null` to remove the function from
@@ -360,22 +360,66 @@ A tool call reaches the function as a `POST`:
 - `X-MCP-Connector: 1` tells the function the call came through the connector.
   Anyone who calls `/functions/v1/<name>` directly can send the same header, so a
   function must never base an access decision on it;
-- `ctx.user` is `{ id, email, role: "authenticated" }` for the connected user.
+- `ctx.user` is `{ id, email, role: "authenticated" }` for the connected user;
+- `ctx.userDb.query(sql, params)` runs a query as the connected user (from 2.20.0;
+  see [Reading the database as the user](#reading-the-database-as-the-user)).
 
 The arguments come from the model. Check them as you would any input from outside.
 
-> **Warning: `ctx.db.query` runs as `dashboard_admin`, with full access to the
-> database, and bypasses the user's row-level security.** A tool that reads the
-> user's data through `ctx.db.query` shows every row to every connected person,
-> whatever their rights in the app. Call `/rest/v1` (or `/rpc/v1`) with the
-> `Authorization` header the function received, as in the example below: then
-> PostgREST runs the query as the user and their row-level security decides what
-> they see. If a tool must use `ctx.db.query`, it has to check `ctx.user` itself.
+> **`ctx.db.query` is refused in a tool call (from 2.20.0).** `ctx.db` runs as
+> `dashboard_admin`, with full access to the database, and bypasses row-level
+> security: a tool that read the user's data through it would show every row to
+> every connected person, whatever their rights in the app. Through the connector
+> the call therefore fails with a message that names `ctx.userDb`. A tool written
+> for 2.18 or 2.19 that uses `ctx.db.query` must switch to `ctx.userDb.query`, or
+> to `/rest/v1` (or `/rpc/v1`) with the `Authorization` header it received, as in
+> the example below. Called directly on `/functions/v1/<name>`, the same function
+> still gets the admin `ctx.db`, like every edge function.
+
+### Reading the database as the user
+
+`ctx.userDb.query(sql, params)` runs one SQL statement as the caller, the way
+PostgREST runs a request: with the caller's role (`authenticated` for a connected
+person) and their JWT claims, so `auth.uid()` and the tables' row-level security
+policies decide what comes back. It returns the same result object as
+`ctx.db.query` (`rows`, `rowCount`), and it behaves the same whether the function
+is called through the connector or directly with the user's JWT.
+
+```js
+const { customer } = await req.json();
+const { rows } = await ctx.userDb.query(
+  `select id, customer, total, created_at from orders
+    where customer = $1 and status = 'open'
+    order by created_at desc limit 100`,
+  [customer],
+);
+return rows;
+```
+
+- **`read_only` is enforced.** For a tool whose `mcp` metadata has
+  `"read_only": true`, the statement runs in a read-only transaction and Postgres
+  refuses an `INSERT`, `UPDATE` or `DELETE`. This covers `ctx.userDb` in a call
+  through the connector. It does not stop a function from writing some other way,
+  for example through `/rest/v1` with the user's token (within that user's rights)
+  or with a key from its environment variables.
+- **Pass arguments as parameters** (`$1`, `$2`), never by building the SQL text
+  from them. One call is one statement, but a statement built from the model's
+  arguments can still be turned against the database, and the connection's login
+  role is allowed to assume `service_role`.
+- **Each call is its own transaction** and is cancelled after the function's
+  `timeout_ms`. Several statements that must succeed or fail together belong in a
+  database function, called with `select my_function($1)`.
+- **It needs `REALTIME_RLS_DATABASE_URL`**, the `authenticator` connection that
+  realtime's authorized mode uses. The bundled `docker-compose.yml` sets it. If it
+  is missing, `ctx.userDb.query` fails with a message that names the variable. It
+  never falls back to the admin connection.
+- **It needs a caller.** In a function with `verify_jwt` off, or one started by
+  cron, `ctx.userDb.query` fails. A tool always has a caller.
 
 ### Example
 
 A tool that lists the open orders of one customer, as the connected person may see
-them. It assumes a table `public.orders` with row-level security policies for the
+them, written against `/rest/v1`. It assumes a table `public.orders` with row-level security policies for the
 `authenticated` role, and an edge-function environment variable `API_URL` holding
 your public API URL (`https://api.example.com`), set under Functions → Edge
 functions → Environment variables.

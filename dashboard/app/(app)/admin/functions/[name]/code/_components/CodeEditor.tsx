@@ -59,6 +59,7 @@ export function CodeEditor({
           Ctrl/Cmd+S to save. Globals: <span className="font-mono">req</span>,{" "}
           <span className="font-mono">ctx.env</span>,{" "}
           <span className="font-mono">ctx.db.query</span>,{" "}
+          <span className="font-mono">ctx.userDb.query</span>,{" "}
           <span className="font-mono">fetch</span>,{" "}
           <span className="font-mono">Response</span>.
         </p>

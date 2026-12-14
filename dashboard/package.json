@@ -1,6 +1,6 @@
 {
   "name": "dashboard",
-  "version": "2.19.0",
+  "version": "2.20.0",
   "private": true,
   "scripts": {
     "dev": "next dev --webpack --disable-source-maps",

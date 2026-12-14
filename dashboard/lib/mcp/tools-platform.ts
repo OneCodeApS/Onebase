@@ -89,7 +89,7 @@ export const platformTools: ToolDef[] = [
   {
     name: "deploy_function",
     description:
-      "Create or update an edge function. The code is a JavaScript async-function body with req, ctx.env, ctx.user, and ctx.db.query in scope — it runs with FULL database access, which is why this needs an admin-owned token. Code is syntax-checked before saving. New functions default to verify_jwt=true, min_role=authenticated.",
+      "Create or update an edge function. The code is a JavaScript async-function body with req, ctx.env, ctx.user, ctx.db.query and ctx.userDb.query (as the caller, under row-level security) in scope — it runs with FULL database access, which is why this needs an admin-owned token. Code is syntax-checked before saving. New functions default to verify_jwt=true, min_role=authenticated.",
     scope: "functions:write",
     readOnly: false,
     inputSchema: {
