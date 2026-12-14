@@ -112,3 +112,48 @@ test("query: a failing statement rolls back, releases the client and rejects wit
   assert.equal(f.sent.at(-1).text, "ROLLBACK");
   assert.equal(f.released(), 1);
 });
+
+const BAD_ROLE = /^Error: ctx\.userDb runs only as anon, authenticated or service_role, and this caller's role is none of them\.$/;
+
+test("claims: only anon, authenticated and service_role", () => {
+  // authenticator may also set itself or `none`; both would run as authenticator.
+  for (const role of ["none", "authenticator", "toString", "postgres", "dashboard_admin"]) {
+    assert.throws(() => u.userDbClaims({ id: "u1", email: null, role }), BAD_ROLE, role);
+    assert.throws(() => u.userDbClaims(CALLER, { sub: "u1", role }), BAD_ROLE, role);
+  }
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    assert.equal(u.userDbClaims({ id: "u1", email: null, role }).role, role);
+  }
+});
+
+test("query: a role outside the three is refused before a connection is taken", async () => {
+  const f = fakePool();
+  globalThis.__userDbPool = f.pool;
+  await assert.rejects(
+    u.userDbQuery({ caller: { id: "u1", email: null, role: "none" }, readOnly: false, deadline: Date.now() + 5000 }, "select 1"),
+    BAD_ROLE,
+  );
+  assert.equal(f.sent.length, 0);
+});
+
+test("pool: an error on an idle connection is logged, not thrown", async () => {
+  // A real pool, created by the first call; nothing listens on port 1, so the call fails.
+  delete globalThis.__userDbPool;
+  process.env.REALTIME_RLS_DATABASE_URL = "postgres://nobody:nothing@127.0.0.1:1/none";
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => logged.push(args.join(" "));
+  try {
+    await assert.rejects(u.userDbQuery({ caller: CALLER, readOnly: false, deadline: Date.now() + 5000 }, "select 1"));
+    const pool = globalThis.__userDbPool;
+    assert.ok(pool, "the call created the pool");
+    // What pg-pool does when an idle client's connection dies (a Postgres restart).
+    assert.doesNotThrow(() => pool.emit("error", new Error("terminating connection due to administrator command"), {}));
+    assert.ok(logged.some((l) => l.includes("idle connection error") && l.includes("administrator command")), logged.join("\n"));
+    await pool.end();
+  } finally {
+    console.error = original;
+    delete globalThis.__userDbPool;
+    delete process.env.REALTIME_RLS_DATABASE_URL;
+  }
+});

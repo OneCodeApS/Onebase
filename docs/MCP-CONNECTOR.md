@@ -434,8 +434,10 @@ return rows;
   realtime's authorized mode uses. The bundled `docker-compose.yml` sets it. If it
   is missing, `ctx.userDb.query` fails with a message that names the variable. It
   never falls back to the admin connection.
-- **It needs a caller.** In a function with `verify_jwt` off, or one started by
-  cron, `ctx.userDb.query` fails. A tool always has a caller.
+- **It needs a caller** whose role is `anon`, `authenticated` or `service_role`.
+  In a function with `verify_jwt` off, or one started by cron,
+  `ctx.userDb.query` fails, and so it does for a token with any other role. A
+  tool always has a caller.
 
 ### Example
 

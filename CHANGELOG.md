@@ -16,11 +16,15 @@ While the project is on `0.x`, minor version bumps (`0.1 → 0.2`) may include b
 
 ### Added
 
-- **`ctx.userDb.query(sql, params)` for edge functions: a query as the caller.** It runs one statement on the `authenticator` connection with the caller's role and JWT claims set as PostgREST sets them, so `auth.uid()` and the tables' row-level security decide what comes back. The caller decides the rights: a user's JWT, on `/functions/v1/<name>` or through the connector, gives that user's; a service-role key or the operator's `invoke_function` runs as `service_role`, which bypasses row-level security. Each call starts from a clean session (`DISCARD ALL`) and is refused once the function's `timeout_ms` has run out. It uses `REALTIME_RLS_DATABASE_URL` (set by the bundled compose file) with a pool of its own, at most 5 connections per dashboard replica, opened on the first call. Without the variable, or without a caller (`verify_jwt` off, cron), the call fails with a message that says why; it never uses the admin connection. `ctx.db` is unchanged for every existing function. A statement whose text is built from a tool's arguments can switch to `service_role`, so arguments belong in parameters; see `docs/MCP-CONNECTOR.md`.
+- **`ctx.userDb.query(sql, params)` for edge functions: a query as the caller.** It runs one statement on the `authenticator` connection with the caller's role (only `anon`, `authenticated` or `service_role`) and JWT claims set as PostgREST sets them, so `auth.uid()` and the tables' row-level security decide what comes back. The caller decides the rights: a user's JWT, on `/functions/v1/<name>` or through the connector, gives that user's; a service-role key or the operator's `invoke_function` runs as `service_role`, which bypasses row-level security. Each call starts from a clean session (`DISCARD ALL`) and is refused once the function's `timeout_ms` has run out. It uses `REALTIME_RLS_DATABASE_URL` (set by the bundled compose file) with a pool of its own, at most 5 connections per dashboard replica, opened on the first call. Without the variable, or without a caller (`verify_jwt` off, cron), the call fails with a message that says why; it never uses the admin connection. `ctx.db` is unchanged for every existing function. A statement whose text is built from a tool's arguments can switch to `service_role`, so arguments belong in parameters; see `docs/MCP-CONNECTOR.md`.
 
 ### Changed
 
 - **End-user MCP connector: `read_only` is enforced for `ctx.userDb`.** For a tool marked `"read_only": true`, `ctx.userDb` runs in a read-only transaction in a call through the connector, and Postgres refuses a write. Until now the flag was only a hint to Claude.
+
+### Fixed
+
+- **Realtime authorized mode: an error on an idle connection of its row-level-security pool is logged.** When such a connection died (a Postgres restart, a terminated backend), the pool's error event had no listener and reached Node as an uncaught exception. It is now logged as `[realtime-rls] idle connection error`. The new `ctx.userDb` pool has the same listener.
 
 ## [2.19.0] - 2026-12-14
 

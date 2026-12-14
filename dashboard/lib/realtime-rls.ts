@@ -34,6 +34,12 @@ function rlsPool(): Pool {
       // policy can't pin a connection.
       statement_timeout: 5_000,
     });
+    // An idle connection that dies (a Postgres restart, a terminated backend) is
+    // reported on the pool, which has already dropped it. Without a listener Node
+    // would treat the event as an uncaught exception.
+    globalThis.__realtimeRlsPool.on("error", (e) =>
+      console.error("[realtime-rls] idle connection error:", e.message),
+    );
   }
   return globalThis.__realtimeRlsPool;
 }

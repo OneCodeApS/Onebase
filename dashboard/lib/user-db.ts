@@ -30,6 +30,11 @@ export type UserDbOptions = {
 
 const NO_CALLER =
   "ctx.userDb needs a caller with a role. This invocation has none: verify_jwt is off, or it was started by cron.";
+const BAD_ROLE =
+  "ctx.userDb runs only as anon, authenticated or service_role, and this caller's role is none of them.";
+// PostgREST's three roles. authenticator may also set itself or `none`, which
+// would run the statement as authenticator, so those are refused here.
+const ROLES = new Set(["anon", "authenticated", "service_role"]);
 const TIMED_OUT = "ctx.userDb: the function's time limit has passed, so the query was not run.";
 const NOT_CONFIGURED =
   "ctx.userDb is not available: REALTIME_RLS_DATABASE_URL is not set. It must point at the authenticator role, never at an admin role.";
@@ -42,7 +47,12 @@ function userDbPool(): Pool {
   if (!globalThis.__userDbPool) {
     const connectionString = process.env.REALTIME_RLS_DATABASE_URL;
     if (!connectionString) throw new Error(NOT_CONFIGURED);
-    globalThis.__userDbPool = new Pool({ connectionString, max: 5, idleTimeoutMillis: 30_000 });
+    const created = new Pool({ connectionString, max: 5, idleTimeoutMillis: 30_000 });
+    // An idle connection that dies (a Postgres restart, a terminated backend) is
+    // reported on the pool, which has already dropped it. Without a listener Node
+    // would treat the event as an uncaught exception.
+    created.on("error", (e) => console.error("[user-db] idle connection error:", e.message));
+    globalThis.__userDbPool = created;
   }
   return globalThis.__userDbPool;
 }
@@ -55,6 +65,7 @@ export function userDbClaims(
 ): Record<string, unknown> & { role: string } {
   const c = claims ?? (caller ? { sub: caller.id, email: caller.email, role: caller.role } : null);
   if (!c || typeof c.role !== "string" || c.role === "") throw new Error(NO_CALLER);
+  if (!ROLES.has(c.role)) throw new Error(BAD_ROLE);
   return c as Record<string, unknown> & { role: string };
 }
 

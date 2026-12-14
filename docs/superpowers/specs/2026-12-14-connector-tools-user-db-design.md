@@ -111,6 +111,11 @@ text, the connection note in the operations guide, the changelog. Version 2.20.0
   without running. The function's own timeout does not stop its code.
 - The limits above are stated precisely, in the design and in the guide.
 - In the changelog the refusal of `ctx.db` is listed as Breaking.
+- Asked for by the owner after the review: `ctx.userDb` accepts only the roles
+  `anon`, `authenticated` and `service_role` (Postgres would also accept `none`
+  and `authenticator`, which run as `authenticator`), and both `authenticator`
+  pools, this one and realtime's, log an error on an idle connection instead of
+  leaving it to Node as an uncaught exception.
 
 ## Left to the builder
 
