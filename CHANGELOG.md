@@ -8,6 +8,12 @@ While the project is on `0.x`, minor version bumps (`0.1 → 0.2`) may include b
 
 ## [Unreleased]
 
+## [2.19.0] - 2026-12-14
+
+### Added
+
+- **A dashboard page for the end-user MCP connector: Authentication → MCP connector.** Since 2.18.0 the connector could only be switched on by writing the `mcp_connector` settings row with SQL. An admin can now switch it on and off and edit every field of that row from the page: client ID, allowed tenant IDs, redirect URIs, app name, instructions and the consent page's wording. The page refuses a save that would leave the connector silently off (a tenant ID that is not a GUID, a redirect URI that is not an `https://` address, a required field left empty while Enabled is ticked) and names the field. A Status card says whether the connector works and otherwise the first reason it does not (migration 0036 missing, not enabled, incomplete configuration, Microsoft provider disabled, public API URL not set) and counts the edge functions that list as tools; an "Enter in Claude" card shows the address and client ID to enter there. Every save is written to the audit log as `settings.mcp_connector.update`, with counts only. The row's format is unchanged, so a row written with SQL shows on the page and the connector reads a row written by the page as before. Nothing changes for an installation that does not open the page.
+
 ## [2.18.0] - 2026-12-10
 
 ### Added
