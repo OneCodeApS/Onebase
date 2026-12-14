@@ -1,7 +1,4 @@
 import { getSetting } from "@/lib/settings";
-import { getProvider } from "@/lib/auth-settings";
-import { authRedirectBase } from "@/lib/auth-oauth-microsoft";
-import { pool } from "@/lib/db";
 import { connectorUrls } from "@/lib/mcp-connector/config";
 import { listConnectorTools } from "@/lib/mcp-connector/tools";
 import {
@@ -12,6 +9,7 @@ import {
 } from "@/lib/mcp-connector/pure";
 import { Card } from "../../_components/Card";
 import { ConnectorForm } from "./_components/ConnectorForm";
+import { connectorSurroundings } from "./surroundings";
 
 // The connector's built-in consent wording, taken from its own parser so the
 // placeholders cannot drift from what people actually see.
@@ -23,24 +21,13 @@ const CONSENT_DEFAULTS = parseConnectorConfig({
 })!.consent;
 
 export default async function McpConnectorPage() {
-  // Read fresh on every load, not through the connector's 5-second cache, so
-  // the status reflects a save at once.
-  const [row, migrated, provider, tools] = await Promise.all([
+  const [row, around, tools] = await Promise.all([
     getSetting("mcp_connector"),
-    pool()
-      .query<{ ok: boolean }>("SELECT to_regclass('auth.mcp_connections') IS NOT NULL AS ok")
-      .then((r) => r.rows[0]?.ok === true),
-    getProvider("microsoft"),
+    connectorSurroundings(),
     listConnectorTools(),
   ]);
-
-  const baseUrl = authRedirectBase();
-  const reason = connectorStatusReason({
-    migrated,
-    row,
-    providerEnabled: !!provider?.enabled,
-    baseUrl,
-  });
+  const { provider, baseUrl } = around;
+  const reason = connectorStatusReason({ ...around, row });
 
   const storedClientId =
     row && typeof row === "object" && !Array.isArray(row)
@@ -73,14 +60,13 @@ export default async function McpConnectorPage() {
           <p className="mt-2 text-sm text-amber-300">Off: {reason}</p>
         )}
         <p className="mt-2 text-sm text-neutral-400">
-          {tools.length} edge {tools.length === 1 ? "function is" : "functions are"} marked
+          {tools.length} edge {tools.length === 1 ? "function is" : "functions are"} available
           as {tools.length === 1 ? "a tool" : "tools"}.
-          {tools.length === 0 && (
+          {reason === null && tools.length === 0 && (
             <>
               {" "}
-              People can connect, but Claude will have no tools until a function is
-              deployed with <span className="font-mono text-neutral-300">mcp</span>{" "}
-              metadata.
+              People can connect, but Claude has no tools until an enabled edge function
+              carries <span className="font-mono text-neutral-300">mcp</span> metadata.
             </>
           )}
         </p>

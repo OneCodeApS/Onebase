@@ -25,8 +25,10 @@ routes and the lifetime of every token are under
 
 While any of them is missing, every connector route answers 404 for every HTTP
 method, and the Microsoft callback handles every sign-in exactly as before.
-Nothing reports which condition is missing; [Troubleshooting](#troubleshooting)
-shows how to check. The dashboard keeps the result of this check for at most 5
+The connector itself does not report which condition is missing. From 2.19.0 the
+Status card on the dashboard page names the first one (see
+[The settings row](#the-settings-row)); [Troubleshooting](#troubleshooting) shows
+how to check by hand. The dashboard keeps the result of this check for at most 5
 seconds, so a change to the settings row or to the provider takes effect within 5
 seconds, without a restart.
 
@@ -168,12 +170,18 @@ There are two ways to write it.
 
 **In the dashboard (from 2.19.0).** Open Authentication → MCP connector as an
 admin, fill in the form, tick Enabled and save. The fields are the ones in the
-table below. The page checks the values before it saves: a tenant ID that is not a
-GUID, a redirect URI that is not an `https://` address, or a required field left
-empty while Enabled is ticked is refused with a message that names the field, so a
-save from the page cannot leave the connector silently off. A save applies within
-a few seconds. Unticking Enabled switches the connector off and keeps the
-configuration.
+table below. With Enabled ticked, the page checks the values before it saves: a
+tenant ID that is not a GUID, a redirect URI that is not a plain `https://` address
+(lower-case `https://`, one address per line, no spaces, no user name and no
+`#fragment`), or a required field left empty is refused with a message that names
+the field. The message appears below the Save button. After a save it says whether
+the connector will be on and, if it will not, the reason. A save applies within a
+few seconds.
+
+Unticking Enabled switches the connector off and keeps the configuration. A save
+with Enabled unticked is never refused, whatever the other fields hold, so the page
+can always switch the connector off; the values are checked when it is switched on
+again.
 
 The Status card at the top of the page says whether the connector works and, when
 it does not, the first reason that applies: migration 0036 is not applied, the
@@ -184,7 +192,9 @@ address and the client ID for [Adding it in Claude](#adding-it-in-claude).
 
 **With SQL.** The page writes the same row, so the two ways can be mixed; a value
 the page does not accept, such as a redirect URI that is not `https://`, has to be
-written this way. Run this in the dashboard's SQL editor as an admin, or with
+written this way. While the row holds such a value, the page shows it and can
+switch the connector off, but refuses a save with Enabled ticked until the value
+is removed from the form. Run this in the dashboard's SQL editor as an admin, or with
 `psql`. Replace the placeholders, and choose your own `client_id`:
 
 ```sql
@@ -223,7 +233,8 @@ Running it again replaces the whole value, so always send the complete object.
 
 If a required field is missing, empty or of the wrong type in a row written with
 SQL, the connector stays off, without an error; the dashboard page's Status card
-then says the stored configuration is incomplete. The connector's error pages (for a refused or expired
+then says the stored configuration is incomplete (when it is `enabled` that is
+missing or not the JSON value `true`, it says the connector is not enabled). The connector's error pages (for a refused or expired
 sign-in) are in English and are not configurable.
 
 **A change to `allowed_tenant_ids` or `redirect_uris` applies to new sign-ins
@@ -627,7 +638,8 @@ settings has been changed too (see [The settings row](#the-settings-row)).
 
 ## Turning it off
 
-Set `enabled` to false, or delete the row:
+Untick Enabled on the dashboard page (Authentication → MCP connector) and save.
+With SQL, set `enabled` to false, or delete the row:
 
 ```sql
 update _dashboard.settings

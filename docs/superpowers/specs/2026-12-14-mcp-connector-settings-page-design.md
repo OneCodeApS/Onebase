@@ -148,6 +148,23 @@ messages, and the status reason from its inputs. The page and the action stay th
 **Docs.** In the guide's "Enabling it", the page becomes the first way and the SQL
 stays as the alternative. Changelog entry and version 2.19.0.
 
+## Changed after the final review (2026-12-14)
+
+Decisions the builder took after an independent review of the branch. Where they
+differ from the lines above, the code follows these.
+
+- The action returns its result to the form instead of redirecting, so a refused
+  save keeps what was typed. The message is shown below the Save button.
+- A save with Enabled unticked is never refused: the format checks run only when
+  Enabled is ticked. A stored value the page would refuse must not stand in the
+  way of switching the connector off.
+- A redirect URI must be a plain `https://` address (lower-case scheme, printable
+  ASCII without spaces, no user name, password or fragment), because the connector
+  compares it character for character.
+- After a save the message says whether the connector will be on and, if not, the
+  first reason from the Status card.
+- The sentence about connecting without tools shows only when the status is "On".
+
 ## Left to the builder
 
 Layout and wording, following the CORS and Auth providers pages.

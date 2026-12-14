@@ -124,6 +124,17 @@ test("form: each invalid input names its field", () => {
   assert.match(p.buildConnectorRow(form({ redirectUris: "http://claude.ai/cb" })).error,
     /^Redirect URIs: "http:\/\/claude\.ai\/cb"/);
   assert.match(p.buildConnectorRow(form({ redirectUris: "not a url" })).error, /^Redirect URIs:/);
+  // The authorize endpoint compares character for character, so text a URL parser
+  // would repair is refused instead of saved.
+  for (const bad of ["https://claude.ai/a, https://claude.com/b", "https://claude.ai/api/mcp/auth callback",
+    "https://claude.ai/cb\u200b", "https:/claude.ai/cb", "HTTPS://claude.ai/cb",
+    "https://claude.ai@evil.example/cb", "https://user:pw@claude.ai/cb", "https://claude.ai/cb#frag"]) {
+    assert.match(String(p.buildConnectorRow(form({ redirectUris: bad })).error),
+      /^Redirect URIs: ".*" is not a plain https:\/\/ address\. One address per line, without spaces\.$/, bad);
+  }
+  for (const good of ["https://claude.ai/api/mcp/auth_callback", "https://example.com:8443/cb?x=1"]) {
+    assert.deepEqual(p.buildConnectorRow(form({ redirectUris: good })).row.redirect_uris, [good]);
+  }
   assert.equal(p.buildConnectorRow(form({ clientId: "  " })).error,
     "Client ID is required to enable the connector.");
   assert.equal(p.buildConnectorRow(form({ tenantIds: "" })).error,
@@ -132,12 +143,19 @@ test("form: each invalid input names its field", () => {
     "Add at least one redirect URI to enable the connector.");
 });
 
-test("form: switching off saves an incomplete configuration, formats still checked", () => {
+test("form: switching off always saves, whatever the fields hold", () => {
   const off = p.buildConnectorRow(form({ enabled: false, tenantIds: "", clientId: "" }));
   assert.equal(off.row.enabled, false);
   assert.deepEqual(off.row.allowed_tenant_ids, []);
   assert.equal(p.parseConnectorConfig(off.row), null);
-  assert.match(p.buildConnectorRow(form({ enabled: false, tenantIds: "nope" })).error, /^Allowed tenant IDs:/);
+  // A value the page would refuse (for example one written with SQL) must not
+  // stand in the way of switching off; it is refused when switching on again.
+  const odd = { tenantIds: "nope", redirectUris: "http://localhost:6274/oauth/callback" };
+  const saved = p.buildConnectorRow(form({ enabled: false, ...odd }));
+  assert.equal(saved.error, undefined);
+  assert.deepEqual(saved.row.allowed_tenant_ids, ["nope"]);
+  assert.deepEqual(saved.row.redirect_uris, ["http://localhost:6274/oauth/callback"]);
+  assert.match(p.buildConnectorRow(form({ enabled: true, ...odd })).error, /^Allowed tenant IDs:/);
 });
 
 test("form: reading a stored row never throws and round-trips", () => {
@@ -147,6 +165,12 @@ test("form: reading a stored row never throws and round-trips", () => {
     assert.equal(f.enabled, false);
   }
   assert.deepEqual(p.connectorFormFromRow(null), p.CONNECTOR_FORM_DEFAULTS);
+  assert.deepEqual(p.connectorFormFromRow(7), p.CONNECTOR_FORM_DEFAULTS);
+  // A field of the wrong type shows empty, never a default that is not stored.
+  const odd = p.connectorFormFromRow({ client_id: 5, redirect_uris: "x", allowed_tenant_ids: [1, null, "a"] });
+  assert.equal(odd.clientId, "");
+  assert.equal(odd.redirectUris, "");
+  assert.equal(odd.tenantIds, "a");
   const row = p.buildConnectorRow(form({ instructions: "Look things up.", consentTitle: "Hi {app}" })).row;
   assert.deepEqual(p.buildConnectorRow(p.connectorFormFromRow(row)).row, row);
   assert.equal(p.connectorFormFromRow({ enabled: "true" }).enabled, false); // only the JSON value true is on
@@ -166,6 +190,18 @@ test("status: the first reason that applies, in order", () => {
   assert.equal(s({ providerEnabled: false, baseUrl: "" }),
     "The Microsoft provider is disabled. Enable it under Auth providers.");
   assert.equal(s({ baseUrl: "" }), "The public API URL is not set (API_PUBLIC_URL).");
+});
+
+test("save message: says whether the connector will be on, and why not", () => {
+  assert.equal(p.connectorSaveMessage(false, "anything"), "Saved. The connector will be off within a few seconds.");
+  assert.equal(p.connectorSaveMessage(true, null), "Saved. The connector will be on within a few seconds.");
+  assert.equal(p.connectorSaveMessage(true, "Migration 0036 is not applied."),
+    "Saved, but the connector is still off: Migration 0036 is not applied.");
+});
+
+test("page: the minimal row the settings page feeds the parser for its placeholders still parses", () => {
+  const c = p.parseConnectorConfig({ enabled: true, client_id: "x", redirect_uris: ["x"], allowed_tenant_ids: ["x"] });
+  assert.equal(c.consent.allowLabel, "Allow");
 });
 
 test("tenant id: a GUID, nothing else", () => {

@@ -8,12 +8,20 @@ import { audit } from "@/lib/audit";
 import {
   buildConnectorRow,
   connectorFormFromRow,
+  connectorSaveMessage,
+  connectorStatusReason,
   type ConnectorForm,
 } from "@/lib/mcp-connector/pure";
+import { connectorSurroundings } from "./surroundings";
 
 // `values` goes back to the form on every outcome, so a refused save does not
-// lose what the admin typed.
-export type SaveConnectorResult = { ok: boolean; message: string; values: ConnectorForm } | null;
+// lose what the admin typed. `warn`: saved, but the connector is still off.
+export type SaveConnectorResult = {
+  ok: boolean;
+  warn?: boolean;
+  message: string;
+  values: ConnectorForm;
+} | null;
 
 async function clientIp(): Promise<string | null> {
   const h = await headers();
@@ -64,11 +72,13 @@ export async function saveConnector(
   });
 
   revalidatePath("/admin/mcp-connector");
+  // The message sits next to the Save button, far below the Status card, so it
+  // has to say itself whether the connector will be on.
+  const reason = connectorStatusReason({ ...(await connectorSurroundings()), row: built.row });
   return {
     ok: true,
-    message: values.enabled
-      ? "Saved. The connector picks up the change within a few seconds."
-      : "Saved. The connector is off.",
+    warn: values.enabled && reason !== null,
+    message: connectorSaveMessage(values.enabled, reason),
     // What was stored (trimmed, duplicates removed), not what was typed.
     values: connectorFormFromRow(built.row),
   };

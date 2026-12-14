@@ -191,31 +191,44 @@ export function connectorFormFromRow(raw: unknown): ConnectorForm {
   };
 }
 
-// Formats are checked on every save; the required fields only when switching
-// on, so a half-filled configuration can be kept while the connector is off.
+// The authorize endpoint compares a redirect URI character for character, so
+// only text a client could send exactly is accepted: plain printable ASCII,
+// lower-case https://, no user name, password or fragment. `new URL` alone would
+// "repair" a space or a missing slash and let a value through that never matches.
+function isPlainHttpsAddress(u: string): boolean {
+  if (!/^https:\/\/[!-~]+$/.test(u)) return false;
+  try {
+    const url = new URL(u);
+    return url.protocol === "https:" && !url.username && !url.password && !url.hash;
+  } catch {
+    return false;
+  }
+}
+
+// Everything is checked when switching on. Switching off always saves, whatever
+// the fields hold: an off switch must never be refused, and a half-filled
+// configuration can be kept while the connector is off.
 export function buildConnectorRow(
   form: ConnectorForm,
 ): { row: Record<string, unknown> } | { error: string } {
   const tenants = lines(form.tenantIds);
   const redirects = lines(form.redirectUris);
-  for (const t of tenants) {
-    if (!isTenantId(t)) {
-      return {
-        error: `Allowed tenant IDs: "${t}" is not a tenant ID. Use the GUID shown as "Tenant ID" in the Microsoft Entra admin center.`,
-      };
-    }
-  }
-  for (const u of redirects) {
-    let https = false;
-    try {
-      https = new URL(u).protocol === "https:";
-    } catch {
-      https = false;
-    }
-    if (!https) return { error: `Redirect URIs: "${u}" is not an https:// address.` };
-  }
   const clientId = form.clientId.trim();
   if (form.enabled) {
+    for (const t of tenants) {
+      if (!isTenantId(t)) {
+        return {
+          error: `Allowed tenant IDs: "${t}" is not a tenant ID. Use the GUID shown as "Tenant ID" in the Microsoft Entra admin center.`,
+        };
+      }
+    }
+    for (const u of redirects) {
+      if (!isPlainHttpsAddress(u)) {
+        return {
+          error: `Redirect URIs: "${u}" is not a plain https:// address. One address per line, without spaces.`,
+        };
+      }
+    }
     if (!clientId) return { error: "Client ID is required to enable the connector." };
     if (tenants.length === 0) return { error: "Add at least one allowed tenant ID to enable the connector." };
     if (redirects.length === 0) return { error: "Add at least one redirect URI to enable the connector." };
@@ -239,7 +252,18 @@ export function buildConnectorRow(
   return { row };
 }
 
-// Why the connector is off, in the order the connector itself gives up; null when it is on.
+// What the admin reads next to the Save button. `reason` is connectorStatusReason
+// for the row just stored. "Within a few seconds": each dashboard replica keeps
+// the connector's configuration for up to 5 seconds.
+export function connectorSaveMessage(enabled: boolean, reason: string | null): string {
+  if (!enabled) return "Saved. The connector will be off within a few seconds.";
+  return reason === null
+    ? "Saved. The connector will be on within a few seconds."
+    : `Saved, but the connector is still off: ${reason}`;
+}
+
+// Why the connector is off: the first reason that applies, in the order an admin
+// would fix them. null when it is on.
 export function connectorStatusReason(i: {
   migrated: boolean;
   row: unknown;
