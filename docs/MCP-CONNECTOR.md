@@ -301,6 +301,15 @@ steps for each person, the current tools, and what to do when something goes
 wrong. It holds no secret. Open it in a browser to print it or save it as PDF,
 and download it again after changing the settings.
 
+The guide tells the customer that Claude sees only what each person may see, and
+labels each tool "read only" or "can change data" from its `read_only` flag. That
+holds for tools that read through `ctx.userDb`, or `/rest/v1` with the forwarded
+token, pass their arguments as parameters, and are marked honestly: check your
+tools before you send it. It also advises the customer's Entra administrator on
+requiring user assignment; since the connector shares the Microsoft provider's app
+registration, it tells them to assign everyone who signs in to the app, not only
+the people who use Claude.
+
 ## Writing a tool
 
 ### What makes a function a tool

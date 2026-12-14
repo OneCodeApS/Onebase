@@ -13,6 +13,8 @@ export type GuideInput = {
   tenantIds: string[];
   microsoftAppId: string | null;
   tools: { name: string; readOnly: boolean }[];
+  // The consent page's allow button, as configured ("Allow" by default).
+  allowLabel: string;
   generatedOn: string;
 };
 
@@ -69,7 +71,7 @@ export function connectorGuideHtml(g: GuideInput): string {
 </head>
 <body>
 <h1>Sådan forbinder I Claude til ${app}</h1>
-<p class="lead">Med denne connector kan jeres medarbejdere bede Claude om at slå op i ${app}. Claude logger ind som den enkelte medarbejder med deres Microsoft-konto og ser kun det, medarbejderen selv har adgang til i ${app}.</p>
+<p class="lead">Med denne connector kan jeres medarbejdere bruge ${app} gennem Claude med værktøjerne nedenfor. Hver medarbejder logger selv ind med sin Microsoft-arbejdskonto, og Claude arbejder derefter i ${app} som den medarbejder og ser kun det, medarbejderen selv har adgang til. Claude får ikke adgang til jeres Microsoft 365 (mail, filer, kalender): Microsoft-login bruges kun til at bekræfte, hvem medarbejderen er.</p>
 
 <h2>Hvad Claude kan</h2>
 ${tools}
@@ -77,13 +79,13 @@ ${tools}
 <h2>1. Ejeren af jeres Claude-organisation</h2>
 <p class="who">Gøres én gang for hele organisationen.</p>
 <ol>
-<li>Åbn organisationens indstillinger i Claude, og vælg Connectors.</li>
-<li>Tilføj en brugerdefineret connector (custom connector), og udfyld:
+<li>Åbn organisationens indstillinger i Claude (<em>Organization settings</em>), og vælg <em>Connectors</em>.</li>
+<li>Tilføj en brugerdefineret connector (<em>Add custom connector</em>), og udfyld:
 <table>
-<tr><th>Navn</th><td>${app}</td></tr>
+<tr><th>Navn (Name)</th><td>${app}</td></tr>
 <tr><th>URL</th><td><code>${esc(g.address)}</code><br>Skriv adressen præcis som her, uden skråstreg til sidst.</td></tr>
-<tr><th>OAuth Client ID</th><td><code>${esc(g.clientId)}</code><br>Står under de avancerede indstillinger.</td></tr>
-<tr><th>Client secret</th><td>Lad feltet være tomt.</td></tr>
+<tr><th>OAuth Client ID</th><td><code>${esc(g.clientId)}</code><br>Feltet findes under <em>Advanced settings</em> (avancerede indstillinger).</td></tr>
+<tr><th>OAuth Client Secret</th><td>Lad feltet være tomt.</td></tr>
 </table>
 </li>
 <li>Gem connectoren. Den er nu tilgængelig for organisationens medlemmer, som hver især forbinder den (se afsnit 3).</li>
@@ -95,29 +97,29 @@ ${tools}
 <ul>${tenants}</ul>
 ${g.microsoftAppId ? `<p>Login sker gennem denne Microsoft-app:</p>\n${appIdRow}` : ""}
 <ul>
-<li>Vi anbefaler at slå <em>Kræv brugertildeling</em> (Assignment required) til på ${enterpriseApp} og kun tildele de personer, der skal bruge Claude med ${app}. Så afviser Microsoft alle andre.</li>
-<li>Er appen ikke registreret i jeres egen tenant, skal en administrator også give samtykke til den (admin consent), før medarbejderne kan logge ind.</li>
+<li>Giv samtykke til appen for hele organisationen (<em>admin consent</em>), hvis det ikke allerede er gjort, før medarbejderne forbinder. Det er nødvendigt, hvis I slår brugertildeling til, og hvis appen er registreret i en anden tenant end jeres; i det tilfælde dukker den først op under <em>Enterprise applications</em>, når nogen har givet samtykke.</li>
+<li>Vil I styre, hvem der kan logge ind, kan I slå <em>Kræv brugertildeling</em> (<em>Assignment required</em>) til på ${enterpriseApp}. Det er den samme app, som bruges til det almindelige Microsoft-login i ${app}, så tildel alle, der skal kunne logge ind i ${app}, ikke kun dem, der skal bruge Claude. Microsoft afviser alle andre fra jeres tenant, både i Claude og i ${app}.</li>
 </ul>
 
 <h2>3. Til medarbejderne</h2>
 <p class="who">Dette afsnit kan sendes videre.</p>
 <ol>
-<li>Åbn Claude, gå til Indstillinger → Connectors, og find ${app}.</li>
-<li>Vælg Forbind. Du sendes videre til Microsofts login: log ind med din arbejdskonto.</li>
-<li>På siden, der følger, ser du, hvad Claude får adgang til. Vælg Tillad.</li>
-<li>Nu kan du bede Claude om at slå op i ${app}.</li>
+<li>Åbn Claude, gå til <em>Settings</em> → <em>Connectors</em>, og find ${app}.</li>
+<li>Vælg <em>Connect</em> (Forbind). Du sendes videre til Microsofts login: log ind med din arbejdskonto.</li>
+<li>På siden, der følger, ser du, hvad Claude får adgang til. Vælg <strong>${esc(g.allowLabel)}</strong>.</li>
+<li>Nu kan du bede Claude om hjælp med ${app} i en samtale.</li>
 </ol>
-<p>Claude ser kun det, du selv har adgang til i ${app}. Forbindelsen kan fjernes igen under Connectors i Claude.</p>
+<p>Claude ser kun det, du selv har adgang til i ${app}. Forbindelsen kan fjernes igen under <em>Settings</em> → <em>Connectors</em> i Claude.</p>
 
 <h2>Hvis noget driller</h2>
 <ul>
-<li><strong>Claude beder dig forbinde igen.</strong> Forbindelsen er udløbet eller fjernet, fx efter 30 dage uden brug. Forbind igen som i afsnit 3.</li>
-<li><strong>Microsoft afviser dit login.</strong> Din konto er ikke tildelt appen, eller den hører til en tenant, der ikke står i afsnit 2. Kontakt jeres Entra-administrator.</li>
-<li><strong>Login lykkes, men forbindelsen afvises.</strong> Din Microsoft-konto skal have samme e-mailadresse som din bruger i ${app}, og brugeren skal være aktiv.</li>
-<li><strong>Et værktøj mangler.</strong> Afbryd forbindelsen og forbind igen, så Claude henter listen på ny. Mangler det stadig, så kontakt den, der har sendt jer denne guide.</li>
+<li><strong>Claude beder dig om at forbinde igen.</strong> Forbindelsen er udløbet eller fjernet, fx efter 30 dage uden brug. Forbind igen som i afsnit 3.</li>
+<li><strong>Microsoft afviser dit login</strong> (fx fordi du ikke er tildelt appen, eller fordi den kræver administratorgodkendelse). Kontakt jeres Entra-administrator (afsnit 2).</li>
+<li><strong>Der står »This account cannot connect« efter login.</strong> Enten hører din Microsoft-konto til en tenant, der ikke står i afsnit 2, eller også findes der ingen aktiv bruger i ${app} med samme e-mailadresse som din Microsoft-konto. Kontakt den, der har sendt jer denne guide.</li>
+<li><strong>Et værktøj mangler.</strong> Start en ny samtale, og tjek i samtalens værktøjsmenu, at ${app} er slået til. Mangler værktøjet stadig, så afbryd forbindelsen og forbind igen. Hjælper det ikke, så kontakt den, der har sendt jer denne guide.</li>
 </ul>
 
-<footer>Genereret ${esc(g.generatedOn)} ud fra opsætningen af ${app}. Ændres opsætningen, skal guiden hentes igen.</footer>
+<footer>Genereret ${esc(g.generatedOn)} ud fra opsætningen af ${app}. Ændres opsætningen, får I en ny udgave af guiden.</footer>
 </body>
 </html>
 `;

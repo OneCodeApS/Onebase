@@ -11,6 +11,7 @@ const BASE = {
   tenantIds: ["11111111-1111-4111-8111-111111111111"],
   microsoftAppId: "22222222-2222-4222-8222-222222222222",
   tools: [],
+  allowLabel: "Allow",
   generatedOn: "2026-12-14",
 };
 
@@ -25,13 +26,24 @@ test("guide: a Danish HTML document with the saved values", () => {
 });
 
 test("guide: markup in a value is escaped", () => {
+  const bad = (k) => `<i>${k}</i>`;
   const html = connectorGuideHtml({
     ...BASE,
     appName: `<script>alert(1)</script> & "x"`,
+    address: bad("address"),
+    clientId: bad("client"),
+    tenantIds: [bad("tenant")],
+    microsoftAppId: bad("appid"),
+    allowLabel: bad("allow"),
+    generatedOn: bad("date"),
     tools: [{ name: "<b>t</b>", readOnly: true }],
   });
   assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;x&quot;"));
   assert.ok(html.includes("&lt;b&gt;t&lt;/b&gt;"));
+  for (const k of ["address", "client", "tenant", "appid", "allow", "date"]) {
+    assert.ok(html.includes(`&lt;i&gt;${k}&lt;/i&gt;`), k);
+    assert.ok(!html.includes(`<i>${k}</i>`), k);
+  }
   assert.ok(!html.includes("<script"));
   assert.ok(!html.includes("<b>t</b>"));
 });
@@ -44,7 +56,8 @@ test("guide: tools are listed with what they may do", () => {
       { name: "close-order", readOnly: false },
     ],
   });
-  for (const v of ["open-orders", "kun læsning", "close-order", "kan ændre data"]) assert.ok(html.includes(v), v);
+  assert.ok(html.includes("<code>open-orders</code>: kun læsning"));
+  assert.ok(html.includes("<code>close-order</code>: kan ændre data"));
   assert.ok(!html.includes("endnu ingen værktøjer"));
 });
 
@@ -63,8 +76,8 @@ test("guide: the Microsoft app ID line is left out when there is none", () => {
 
 test("guide: the Claude owner is told to leave the client secret empty", () => {
   const html = connectorGuideHtml(BASE);
-  assert.ok(html.includes("Client secret"));
-  assert.ok(html.includes("tom"));
+  assert.ok(html.includes("OAuth Client Secret"));
+  assert.ok(html.includes("Lad feltet være tomt"));
 });
 
 test("guide: nothing is loaded from elsewhere", () => {
@@ -74,4 +87,48 @@ test("guide: nothing is loaded from elsewhere", () => {
 
 test("guide: the file name", () => {
   assert.equal(GUIDE_FILENAME, "claude-connector-guide.html");
+});
+
+test("guide: user assignment covers everyone who signs in to the app, not only Claude's users", () => {
+  // The connector shares the app's Microsoft sign-in: assigning only Claude's users locks the rest out of the app.
+  const html = connectorGuideHtml(BASE);
+  assert.ok(html.includes("tildel alle, der skal kunne logge ind i Testapp, ikke kun dem, der skal bruge Claude"));
+  assert.ok(!html.includes("kun tildele de personer, der skal bruge Claude"));
+});
+
+test("guide: admin consent comes before user assignment", () => {
+  const html = connectorGuideHtml(BASE);
+  const consent = html.indexOf("admin consent");
+  const assignment = html.indexOf("Assignment required");
+  assert.ok(consent > -1 && assignment > -1 && consent < assignment, `${consent} ${assignment}`);
+});
+
+test("guide: the opening says Claude gets no access to Microsoft 365", () => {
+  assert.ok(connectorGuideHtml(BASE).includes("Claude får ikke adgang til jeres Microsoft 365"));
+});
+
+test("guide: troubleshooting names the connector's own refusal", () => {
+  assert.ok(connectorGuideHtml(BASE).includes("This account cannot connect"));
+});
+
+test("guide: staff are told the consent button as it is labelled", () => {
+  const html = connectorGuideHtml({ ...BASE, allowLabel: "Godkend" });
+  assert.ok(html.includes("<strong>Godkend</strong>"));
+  assert.ok(!html.includes("Vælg Tillad"));
+});
+
+test("guide: Claude's own menu names are given", () => {
+  const html = connectorGuideHtml(BASE);
+  assert.ok(html.includes("<em>Settings</em> → <em>Connectors</em>"));
+  assert.ok(html.includes("<em>Advanced settings</em>"));
+});
+
+test("guide: a missing tool is first looked for in the conversation's tool menu", () => {
+  assert.ok(connectorGuideHtml(BASE).includes("værktøjsmenu"));
+});
+
+test("guide: the footer does not ask the customer to download it", () => {
+  const html = connectorGuideHtml(BASE);
+  assert.ok(!html.includes("skal guiden hentes igen"));
+  assert.ok(html.includes("får I en ny udgave af guiden"));
 });

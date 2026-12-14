@@ -39,6 +39,7 @@ export async function GET() {
     tenantIds: cfg.allowedTenantIds,
     microsoftAppId,
     tools: tools.map((t) => ({ name: t.info.name, readOnly: t.info.readOnly })),
+    allowLabel: cfg.consent.allowLabel,
     generatedOn: new Date().toISOString().slice(0, 10),
   });
   return new NextResponse(html, {

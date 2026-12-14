@@ -70,9 +70,11 @@ character. So the guide is generated from the saved settings, not written by han
      secret left empty. A note that Claude's menus may be named a little
      differently.
   3. For the Entra administrator: the allowed tenant IDs, the Microsoft app's ID,
-     and the recommendation to require user assignment on that enterprise
-     application and assign only the people who should use it. If the app is not
-     registered in their own tenant, an administrator must also consent to it.
+     admin consent first, then the option to require user assignment on that
+     enterprise application. It is the app's own Microsoft sign-in, so they must
+     assign everyone who signs in to the app, not only the people who use Claude
+     (changed after the final review: the first wording would have locked the
+     others out of the app).
      Without a Microsoft app ID (none stored, none in the environment) the line is
      left out.
   4. For the staff (can be forwarded): connect in their own Claude settings, sign
@@ -82,6 +84,21 @@ character. So the guide is generated from the saved settings, not written by han
   6. Footer: the date it was generated.
 - **Microsoft app ID:** the provider's stored `client_id`, else
   `MICROSOFT_CLIENT_ID`, as the Microsoft sign-in itself resolves it.
+
+## Changed after the final review (2026-12-14)
+
+- User assignment: assign everyone who signs in to the app (see section 3 above).
+- Admin consent comes before user assignment, and is needed when assignment is
+  required or the app lives in another tenant.
+- The opening says Claude gets no access to the customer's Microsoft 365.
+- Troubleshooting names the connector's own refusal ("This account cannot
+  connect") and whom to contact; a missing tool is first looked for in the
+  conversation's tool menu.
+- Claude's screens are named as Claude shows them (Settings → Connectors,
+  Advanced settings, Connect, OAuth Client Secret); the consent button by its
+  configured label.
+- The footer no longer asks the customer to download the guide.
+- The connector guide tells the operator what the guide promises on their behalf.
 
 ## Checks
 
