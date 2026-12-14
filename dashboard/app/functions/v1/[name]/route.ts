@@ -51,6 +51,8 @@ async function handle(
   // issued by /auth/v1/* works here automatically. Service-role tokens
   // (minted offline with the same secret) work too.
   let caller: FunctionCaller | null = null;
+  // The verified payload, so ctx.userDb runs with the same claims /rest/v1 would see.
+  let callerClaims: Record<string, unknown> | undefined;
   if (fn.verify_jwt) {
     const token = extractToken(req);
     if (!token) {
@@ -77,6 +79,7 @@ async function handle(
       // Signature-only verification. Accepts anon / authenticated /
       // service_role tokens — function code differentiates via ctx.user.role.
       const claims = await verifyJwtSignature(token);
+      callerClaims = claims;
       caller = {
         id: typeof claims.sub === "string" ? claims.sub : null,
         email: typeof claims.email === "string" ? claims.email : null,
@@ -131,7 +134,7 @@ async function handle(
     }
   }
 
-  const result = await executeFunction(fn, req, caller);
+  const result = await executeFunction(fn, req, caller, { claims: callerClaims });
 
   await auditInvocation(fn, req.method, result, { kind: "http" }, ip);
 

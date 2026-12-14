@@ -7,7 +7,8 @@
 // `mcp_connector` settings row, and, with PG_SUPERUSER_URL, renames
 // auth.mcp_connections and _dashboard.functions.mcp for a moment. The finally
 // block puts the settings row and the provider row back and deletes everything
-// the script created (all named `mcpc-test-*`); a killed run cannot. So it
+// the script created (all named `mcpc-test-*`, and the table
+// `public.mcpc_test_notes`); a killed run cannot. So it
 // refuses to start unless the database hosts and the dashboard host are
 // localhost, 127.0.0.1 or ::1. MCPC_TEST_ALLOW_REMOTE=1 overrides that.
 //
@@ -208,6 +209,7 @@ async function restoreState() {
   await step(`DELETE FROM auth.mcp_connections WHERE client_id LIKE $1`, [`${PREFIX}%`]);
   await step(`DELETE FROM auth.users WHERE email LIKE $1`, [`${PREFIX}%`]);
   await step(`DELETE FROM _dashboard.functions WHERE name LIKE $1`, [`${PREFIX}%`]);
+  await step(`DROP TABLE IF EXISTS public.mcpc_test_notes`);
   // The audit rows the token's calls wrote stay: audit_log is an append-only chain.
   await step(`DELETE FROM _dashboard.access_tokens WHERE name LIKE $1`, [`${PREFIX}%`]);
 }
@@ -706,6 +708,92 @@ return { user: ctx.user, sub: claims.sub, role: claims.role, ttl: claims.exp - c
       where action = 'mcp_user.mcpc-test-echo' order by id desc limit 1`)).rows[0];
     check("call audited as the end user", a.actor === TEST_EMAIL && a.session_id === `mcp_user:${CONNECTION_ID}`
       && a.metadata.user_id === TEST_USER_ID && typeof a.metadata.duration_ms === "number");
+
+    // ctx.userDb: a tool reads and writes as the connected user, under the table's
+    // row-level security, and ctx.db (admin) is refused through the connector.
+    {
+      const OTHER = "99999999-9999-4999-8999-999999999999";
+      await admin.query(`drop table if exists public.mcpc_test_notes`);
+      await admin.query(`create table public.mcpc_test_notes (
+        id bigint generated always as identity primary key, owner uuid not null, body text not null)`);
+      await admin.query(`alter table public.mcpc_test_notes enable row level security`);
+      await admin.query(`create policy mcpc_test_own on public.mcpc_test_notes for all to authenticated
+        using (owner = auth.uid()) with check (owner = auth.uid())`);
+      await admin.query(`grant select, insert on public.mcpc_test_notes to authenticated`);
+      await admin.query(`insert into public.mcpc_test_notes (owner, body) values ($1, 'mine'), ($2, 'theirs')`, [TEST_USER_ID, OTHER]);
+      const USERDB = `const b = (await req.json().catch(() => null)) ?? {};
+if (b.token) return { authorization: req.headers.get("authorization") };
+if (b.admin) return (await ctx.db.query("select count(*)::int as n from public.mcpc_test_notes")).rows[0];
+if (b.write) {
+  await ctx.userDb.query("insert into public.mcpc_test_notes (owner, body) values ($1, 'written')", [b.owner ?? ctx.user.id]);
+  return { wrote: true };
+}
+if (b.multi) return (await ctx.userDb.query("select 1; select 2")).rows;
+if (b.leak) {
+  await ctx.userDb.query("select set_config('app.mcpc_leak', 'x', false)");
+  return { leaked: true };
+}
+if (b.peek) return (await ctx.userDb.query("select current_setting('app.mcpc_leak', true) as v")).rows[0];
+if (b.exp) return (await ctx.userDb.query("select auth.jwt() ->> 'exp' as exp")).rows[0];
+const r = await ctx.userDb.query(
+  "select body, current_user::text as role, auth.uid()::text as uid from public.mcpc_test_notes order by body");
+return { rows: r.rows };`;
+      await insertFn("userdb", USERDB);
+      await insertFn("userdb-rw", USERDB, { mcp: { ...MCP, read_only: false } });
+      const tool = async (name, args) => (await rpc(TOKEN, "tools/call", { name: PREFIX + name, arguments: args }, U)).result;
+      // {} when the text holds no object, so a check fails instead of the run stopping.
+      const json = (x) => {
+        try {
+          const t = x.content[0].text;
+          return JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1));
+        } catch {
+          return {};
+        }
+      };
+      const bodies = (rows) => (rows ?? []).map((x) => x.body).join(",");
+
+      res = await tool("userdb", {});
+      check("ctx.userDb: the tool sees only the connected user's rows", res.isError === false
+        && isDeepStrictEqual(json(res).rows, [{ body: "mine", role: "authenticated", uid: TEST_USER_ID }]));
+      res = await tool("userdb", { admin: true });
+      check("ctx.db is refused through the connector and the message names ctx.userDb", res.isError === true
+        && res.content[0].text.includes("Use ctx.userDb.query(sql, params)"));
+      res = await tool("userdb", { write: true });
+      check("read_only tool: a write through ctx.userDb is refused by Postgres", res.isError === true
+        && /read-only transaction/.test(res.content[0].text));
+      res = await tool("userdb", {});
+      check("after a refused write the next call still runs as the user", res.isError === false && bodies(json(res).rows) === "mine");
+      res = await tool("userdb-rw", { write: true });
+      const after = await tool("userdb", {});
+      check("a tool not marked read_only writes as the user", res.isError === false && json(res).wrote === true
+        && bodies(json(after).rows) === "mine,written");
+      res = await tool("userdb-rw", { write: true, owner: OTHER });
+      check("...but not a row owned by someone else", res.isError === true && /row-level security/.test(res.content[0].text));
+      res = await tool("userdb", { multi: true });
+      check("two statements in one ctx.userDb call are refused", res.isError === true && /multiple commands/.test(res.content[0].text));
+      // pg-pool hands the next call the connection the last one released, so a
+      // session-level setting would reach it unless every call starts clean.
+      res = await tool("userdb", { leak: true });
+      const peek = await tool("userdb", { peek: true });
+      check("a session setting left by one call does not reach the next", json(res).leaked === true
+        && peek.isError === false && json(peek).v !== "x");
+
+      // The same function called directly, with the JWT the connector forwarded.
+      const jwt = json(await tool("userdb", { token: true })).authorization ?? "";
+      const direct = async (args) => {
+        const x = await http("/functions/v1/mcpc-test-userdb", { method: "POST",
+          headers: { "content-type": "application/json", authorization: jwt }, body: JSON.stringify(args) });
+        return { status: x.status, body: await x.json().catch(() => null) };
+      };
+      let d = await direct({});
+      check("direct call: ctx.userDb applies the same row-level security", d.status === 200 && bodies(d.body?.rows) === "mine,written");
+      d = await direct({ admin: true });
+      check("direct call: ctx.db is unchanged and sees every row", d.status === 200 && d.body?.n === 3);
+      // The route passes the verified payload, not only { sub, email, role }.
+      const exp = String(JSON.parse(Buffer.from(jwt.split(" ")[1]?.split(".")[1] ?? "e30", "base64url").toString("utf8")).exp);
+      d = await direct({ exp: true });
+      check("direct call: ctx.userDb runs with the token's own claims", d.status === 200 && d.body?.exp === exp);
+    }
 
     r = await http("/functions/v1/mcpc-test-echo", { method: "POST", headers: { authorization: `Bearer ${TOKEN}` } });
     check("connector token refused by /functions/v1", r.status === 401);

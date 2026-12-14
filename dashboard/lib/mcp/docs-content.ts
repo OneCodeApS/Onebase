@@ -99,6 +99,7 @@ If the token expires mid-stream the server emits an event: token_expired and clo
 - ctx.env: env vars (global encrypted vars merged with per-function overrides)
 - ctx.user: verified JWT claims { id, email, role } or null
 - ctx.db.query(sql, params): Postgres as dashboard_admin — full DB access
+- ctx.userDb.query(sql, params): Postgres as the caller — their JWT role and claims, so row-level security applies (a service_role caller bypasses it). One statement per call, from a clean session, within the function's timeout. Needs verify_jwt and REALTIME_RLS_DATABASE_URL
 
 Config per function: enabled, timeout_ms (5s–60s), verify_jwt (require a valid JWT), min_role (anon | authenticated | service_role floor). Invoke at POST /functions/v1/<name>. Cron jobs (Admin → Cron) invoke functions on a schedule.
 
@@ -154,7 +155,7 @@ input_schema is the JSON Schema of the tool's arguments and must have type "obje
 
 A function is listed only while enabled is true, verify_jwt is true and min_role is anon or authenticated (never service_role). This is checked on every call, so disabling a function or clearing its mcp withdraws the tool at once.
 
-A call reaches the function as a POST whose JSON body is the tool's arguments, with an Authorization header carrying a short-lived JWT for the signed-in user (role authenticated), and ctx.user = { id, email, role: "authenticated" }. ctx.db.query runs as dashboard_admin with full database access and BYPASSES the user's row-level security: do not use it for the user's data. Call /rest/v1 (or /rpc/v1) with the forwarded header instead, so RLS decides what the user may see:
+A call reaches the function as a POST whose JSON body is the tool's arguments, with an Authorization header carrying a short-lived JWT for the signed-in user (role authenticated), and ctx.user = { id, email, role: "authenticated" }. ctx.db.query (dashboard_admin, bypasses row-level security) is REFUSED in a tool call. Read the user's data with ctx.userDb.query(sql, params): it runs as the signed-in user, so RLS decides what they may see, and in a read-only transaction when the tool's read_only is true. Pass the tool's arguments as parameters ($1), never inside the SQL text: SQL built from them can switch to service_role and read every table, read_only or not. Test a tool through the connector or with a user's JWT; invoke_function runs it as service_role. Or call /rest/v1 (or /rpc/v1) with the forwarded header:
 
   const args = await req.json();
   const res = await fetch(ctx.env.API_URL + "/rest/v1/orders?customer=eq." + encodeURIComponent(args.customer),

@@ -1,6 +1,7 @@
+import { decodeJwt } from "jose";
 import { pool } from "@/lib/db";
 import { signAccessToken } from "@/lib/auth-jwt";
-import { executeFunction, FUNCTION_NAME, type EdgeFunction } from "@/lib/functions";
+import { executeFunction, FUNCTION_NAME, type EdgeFunction, type ExecOptions } from "@/lib/functions";
 import type { McpHost, McpToolInfo } from "@/lib/mcp/server";
 import type { ToolResult } from "@/lib/mcp/types";
 import { wrapUntrusted } from "@/lib/mcp/untrusted";
@@ -108,6 +109,7 @@ export function connectorHost(auth: ConnectorAuth, cfg: ConnectorConfig, ip: str
       // runs that would be Postgres or signing text, so it stays in the server log.
       let fn: EdgeFunction;
       let req: Request;
+      let exec: ExecOptions;
       try {
         const tool = (await listConnectorTools()).find((t) => t.info.name === name);
         if (!tool) return null;
@@ -121,6 +123,9 @@ export function connectorHost(auth: ConnectorAuth, cfg: ConnectorConfig, ip: str
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "X-MCP-Connector": "1" },
           body: JSON.stringify(args),
         });
+        // ctx.db (admin) is refused in a tool; ctx.userDb runs with the claims of
+        // the token the function receives, read-only for a read-only tool.
+        exec = { connector: { readOnly: tool.info.readOnly === true }, claims: decodeJwt(token) };
       } catch (e) {
         console.error(`[mcp-connector] tool "${name}" could not be set up`, e);
         return { text: SETUP_FAILED, isError: true };
@@ -130,7 +135,7 @@ export function connectorHost(auth: ConnectorAuth, cfg: ConnectorConfig, ip: str
         text: wrapUntrusted(`Tool "${name}" failed:`, truncateResult(error.split("\n").slice(0, 12).join("\n"))),
         isError: true,
       });
-      const result = await executeFunction(fn, req, { id: auth.userId, email: auth.email, role: "authenticated" });
+      const result = await executeFunction(fn, req, { id: auth.userId, email: auth.email, role: "authenticated" }, exec);
       if (!result.ok) return failed(result.error);
       let body: string | null;
       try {
