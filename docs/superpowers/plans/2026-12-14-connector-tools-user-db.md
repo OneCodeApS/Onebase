@@ -72,7 +72,7 @@ The pool is cached on `globalThis.__userDbPool` (the same pattern as `__realtime
 
 ```js
 const CALLER = { id: "u1", email: "a@example.com", role: "authenticated" };
-const NO_CALLER = /^ctx\.userDb needs a caller with a role\. This invocation has none: verify_jwt is off, or it was started by cron\.$/;
+const NO_CALLER = /^Error: ctx\.userDb needs a caller with a role\. This invocation has none: verify_jwt is off, or it was started by cron\.$/;
 
 // Records every query; `fail` makes the statement with that text reject.
 function fakePool(fail) {
