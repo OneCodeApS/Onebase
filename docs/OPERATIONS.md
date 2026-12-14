@@ -488,10 +488,12 @@ connections that must bypass PgBouncer) is tiny and constant:
 > anything unverifiable (oversize DELETEs, expired tokens, RLS errors) fails closed. The
 > `authenticator` connection above must never be pointed at a BYPASSRLS role.
 
-That's ~1–2 direct connections per replica, so you can scale `dashboard` well past 2 without
-approaching Postgres `max_connections` (**150**, in `docker-compose.yml`). PgBouncer-routed
-traffic (PostgREST + the dashboard's general queries, pooled at 30 each) is separate and
-multiplexed.
+That's ~1–2 direct connections per replica while neither `authenticator` pool is in use, and at
+most 17 (1 + 1 + 10 + 5) when both are full. Against Postgres `max_connections` (**150**, in
+`docker-compose.yml`), with PostgREST and the dashboard's general queries at up to 30 each, five
+fully busy replicas come close to the limit; raise `max_connections` before scaling further if
+realtime authorized mode or `ctx.userDb` is used heavily. PgBouncer-routed traffic is separate
+and multiplexed.
 
 > Earlier versions held one Postgres connection *per* SSE subscriber, which capped concurrent
 > realtime users at ~50/replica and made this the scaling ceiling. The fan-out hub removed

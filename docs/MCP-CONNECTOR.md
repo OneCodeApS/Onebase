@@ -318,7 +318,7 @@ already does: any signed-in user of the app can call the same function at
 |---|---|---|
 | `input_schema` | yes | The JSON Schema of the tool's arguments. Must be an object with `"type": "object"` |
 | `description` | no | What the tool does, for Claude. When missing or empty, the function's own description is used |
-| `read_only` | no | `true` marks the tool as read-only to Claude (the `readOnlyHint` annotation) and, from 2.20.0, makes `ctx.userDb` refuse writes in it; see [Reading the database as the user](#reading-the-database-as-the-user). Default `false` |
+| `read_only` | no | `true` marks the tool as read-only to Claude (the `readOnlyHint` annotation) and, from 2.20.0, makes `ctx.userDb` refuse writes in a call through the connector; see [Reading the database as the user](#reading-the-database-as-the-user). Default `false` |
 
 **With `deploy_function`.** The operator MCP tool `deploy_function` takes an
 optional `mcp` argument: the object to set it, `null` to remove the function from
@@ -373,17 +373,29 @@ The arguments come from the model. Check them as you would any input from outsid
 > the call therefore fails with a message that names `ctx.userDb`. A tool written
 > for 2.18 or 2.19 that uses `ctx.db.query` must switch to `ctx.userDb.query`, or
 > to `/rest/v1` (or `/rpc/v1`) with the `Authorization` header it received, as in
-> the example below. Called directly on `/functions/v1/<name>`, the same function
-> still gets the admin `ctx.db`, like every edge function.
+> the example below.
+>
+> The refusal catches mistakes, not intent: function code runs with full trust
+> inside the dashboard and can still reach the admin connection by other means.
+> It also covers only calls through the connector. Called directly on
+> `/functions/v1/<name>`, the same function still gets the admin `ctx.db`, like
+> every edge function, so a function that reads with `ctx.db` shows any signed-in
+> user who calls it whatever its query returns.
 
 ### Reading the database as the user
 
-`ctx.userDb.query(sql, params)` runs one SQL statement as the caller, the way
-PostgREST runs a request: with the caller's role (`authenticated` for a connected
-person) and their JWT claims, so `auth.uid()` and the tables' row-level security
-policies decide what comes back. It returns the same result object as
-`ctx.db.query` (`rows`, `rowCount`), and it behaves the same whether the function
-is called through the connector or directly with the user's JWT.
+`ctx.userDb.query(sql, params)` runs one SQL statement as whoever called the
+function. It sets the caller's role (`authenticated` for a connected person) and
+their JWT claims (`request.jwt.claims`) as PostgREST does, so `auth.uid()`,
+`auth.jwt()` and the tables' row-level security policies decide what comes back.
+PostgREST's other request settings, such as `request.headers`, are not set. It
+returns the same result object as `ctx.db.query` (`rows`, `rowCount`).
+
+The caller decides the rights. Through the connector, or on
+`/functions/v1/<name>` with a user's JWT, it is that user. With a service-role
+key, or through the operator MCP's `invoke_function`, it is `service_role`, which
+bypasses row-level security: test a tool through the connector or with a user's
+JWT, not with `invoke_function`.
 
 ```js
 const { customer } = await req.json();
@@ -399,16 +411,25 @@ return rows;
 - **`read_only` is enforced.** For a tool whose `mcp` metadata has
   `"read_only": true`, the statement runs in a read-only transaction and Postgres
   refuses an `INSERT`, `UPDATE` or `DELETE`. This covers `ctx.userDb` in a call
-  through the connector. It does not stop a function from writing some other way,
+  through the connector; a direct call of the same function on
+  `/functions/v1/<name>` gets a read-write transaction, still as the caller. It
+  does not stop a function from writing some other way,
   for example through `/rest/v1` with the user's token (within that user's rights)
   or with a key from its environment variables.
 - **Pass arguments as parameters** (`$1`, `$2`), never by building the SQL text
-  from them. One call is one statement, but a statement built from the model's
-  arguments can still be turned against the database, and the connection's login
-  role is allowed to assume `service_role`.
-- **Each call is its own transaction** and is cancelled after the function's
-  `timeout_ms`. Several statements that must succeed or fail together belong in a
-  database function, called with `select my_function($1)`.
+  from them. One call is one statement, but the connection's login role
+  (`authenticator`, the one PostgREST uses) may assume `service_role`. A statement
+  built from the model's arguments can therefore be made to switch to
+  `service_role` and read every table that role can reach, whatever the user's
+  rights, and change them too unless the tool is `read_only`. `read_only` does not
+  prevent the reading. Only parameters prevent this.
+- **Each call is its own transaction and starts from a clean session.** Settings,
+  temporary tables and locks left by an earlier call are discarded first
+  (`DISCARD ALL`), so nothing one call leaves behind reaches the next. A call is
+  cancelled when the function's `timeout_ms` runs out, counted from the start of
+  the function, and a call made after that is refused. Several statements that
+  must succeed or fail together belong in a database function, called with
+  `select my_function($1)`.
 - **It needs `REALTIME_RLS_DATABASE_URL`**, the `authenticator` connection that
   realtime's authorized mode uses. The bundled `docker-compose.yml` sets it. If it
   is missing, `ctx.userDb.query` fails with a message that names the variable. It

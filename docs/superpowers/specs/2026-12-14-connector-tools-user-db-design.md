@@ -72,8 +72,13 @@ one at the connector.
   from its environment, or write through `/rest/v1` with the user's token (within
   that user's row-level security).
 - `authenticator` may assume `service_role`. A tool that builds SQL text from its
-  arguments can therefore be tricked out of the user's rights inside its one
-  statement. Arguments belong in parameters.
+  arguments can therefore be made to switch to `service_role` inside its one
+  statement and read every table that role can reach, and change them unless the
+  tool is `read_only`; `read_only` does not prevent the reading. Arguments belong
+  in parameters. The real fix, a separate login role that may assume only `anon`
+  and `authenticated`, is a follow-up.
+- A `service_role` caller (a service-role key, the operator's `invoke_function`)
+  runs `ctx.userDb` as `service_role`, which bypasses row-level security.
 - `read_only` is enforced for `ctx.userDb` through the connector only. A direct
   call to the same function gets a read-write transaction, still as the caller.
 
@@ -95,6 +100,17 @@ one at the connector.
 The connector guide's "What the function receives" and its warning, the starter
 code and the help line of the function editor, the operator MCP's documentation
 text, the connection note in the operations guide, the changelog. Version 2.20.0.
+
+## Changed after the final review (2026-12-14)
+
+- Every call starts with `DISCARD ALL`, its own round trip before the transaction:
+  pooled connections otherwise carried session state (settings, temporary tables,
+  advisory locks, `LISTEN`) into the next call, also another user's.
+- `statement_timeout` is the time left before the function's deadline (start of
+  the function plus `timeout_ms`), and a call made after the deadline is refused
+  without running. The function's own timeout does not stop its code.
+- The limits above are stated precisely, in the design and in the guide.
+- In the changelog the refusal of `ctx.db` is listed as Breaking.
 
 ## Left to the builder
 

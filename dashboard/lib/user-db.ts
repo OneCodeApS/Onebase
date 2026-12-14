@@ -1,9 +1,9 @@
 import { Pool, type QueryResult } from "pg";
 
-// ctx.userDb: one query as the function's caller, the way PostgREST runs a
-// request. The connection is the `authenticator` login (no BYPASSRLS); inside a
-// transaction the role becomes the caller's JWT role and request.jwt.claims
-// their claims, so the tables' row-level security decides what they see.
+// ctx.userDb: one query as the function's caller. The connection is the
+// `authenticator` login (no BYPASSRLS); inside a transaction the role becomes the
+// caller's JWT role and request.jwt.claims their claims, as PostgREST sets them,
+// so the tables' row-level security decides what they see.
 //
 // CRITICAL: REALTIME_RLS_DATABASE_URL must never point at an admin or BYPASSRLS
 // role, and this module must never fall back to the dashboard's own pool. Either
@@ -24,11 +24,13 @@ export type UserDbOptions = {
   // The caller's verified JWT payload. Without it the claims are built from `caller`.
   claims?: Record<string, unknown>;
   readOnly: boolean;
-  timeoutMs: number;
+  // When the function's time limit runs out (epoch milliseconds).
+  deadline: number;
 };
 
 const NO_CALLER =
   "ctx.userDb needs a caller with a role. This invocation has none: verify_jwt is off, or it was started by cron.";
+const TIMED_OUT = "ctx.userDb: the function's time limit has passed, so the query was not run.";
 const NOT_CONFIGURED =
   "ctx.userDb is not available: REALTIME_RLS_DATABASE_URL is not set. It must point at the authenticator role, never at an admin role.";
 
@@ -59,13 +61,27 @@ export function userDbClaims(
 export async function userDbQuery(opts: UserDbOptions, sql: string, params?: unknown[]): Promise<QueryResult> {
   const claims = userDbClaims(opts.caller, opts.claims);
   const client = await userDbPool().connect();
+  // The function's own timeout does not stop its code, and waiting for a
+  // connection can outlast it: nothing runs as the user after the deadline.
+  const left = opts.deadline - Date.now();
+  if (left <= 0) {
+    client.release();
+    throw new Error(TIMED_OUT);
+  }
   try {
+    // pg-pool hands out the connection released last, so whatever a statement
+    // left at session level (settings, temporary tables, advisory locks, LISTEN)
+    // would reach the next call, also another user's. Its own round trip: it
+    // cannot run inside a transaction. Safe with pg here, because this module
+    // sends only unnamed statements, which DEALLOCATE ALL does not affect.
+    await client.query("DISCARD ALL");
     await client.query(opts.readOnly ? "BEGIN READ ONLY" : "BEGIN");
-    // Transaction-local, so nothing outlives COMMIT or ROLLBACK on the pooled
-    // connection. Postgres refuses a role that authenticator may not assume.
+    // Transaction-local, so nothing outlives COMMIT or ROLLBACK. Postgres
+    // refuses a role that authenticator may not assume. statement_timeout is the
+    // time left, at least 1 ms: 0 would mean no limit.
     await client.query(
       "SELECT set_config('role', $1, true), set_config('request.jwt.claims', $2, true), set_config('statement_timeout', $3, true)",
-      [claims.role, JSON.stringify(claims), String(opts.timeoutMs)],
+      [claims.role, JSON.stringify(claims), String(left)],
     );
     // The extended protocol also without parameters: one call is one statement,
     // so a COMMIT cannot be appended to leave the transaction and its role.

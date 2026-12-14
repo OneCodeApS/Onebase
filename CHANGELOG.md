@@ -10,14 +10,17 @@ While the project is on `0.x`, minor version bumps (`0.1 → 0.2`) may include b
 
 ## [2.20.0] - 2026-12-14
 
+### Breaking
+
+- **End-user MCP connector: a tool can no longer use `ctx.db`.** `ctx.db.query` runs as `dashboard_admin` and bypasses row-level security, so one careless tool would show every row to every connected person. A call through the connector now fails with a message that names `ctx.userDb`. A tool written for 2.18 or 2.19 that uses `ctx.db.query` must switch to `ctx.userDb.query`, or to `/rest/v1` with the forwarded token. Direct calls, cron and the operator's `invoke_function` are not affected. The refusal catches mistakes, not intent: function code still runs with full trust.
+
 ### Added
 
-- **`ctx.userDb.query(sql, params)` for edge functions: a query as the caller.** It runs one statement the way PostgREST runs a request, on the `authenticator` connection with the caller's role and JWT claims, so `auth.uid()` and the tables' row-level security decide what comes back. It behaves the same through the end-user MCP connector and on `/functions/v1/<name>`. It uses `REALTIME_RLS_DATABASE_URL` (set by the bundled compose file) with a pool of its own, at most 5 connections per dashboard replica, opened on the first call. Without the variable, or without a caller (`verify_jwt` off, cron), the call fails with a message that says why; it never uses the admin connection. `ctx.db` is unchanged for every existing function.
+- **`ctx.userDb.query(sql, params)` for edge functions: a query as the caller.** It runs one statement on the `authenticator` connection with the caller's role and JWT claims set as PostgREST sets them, so `auth.uid()` and the tables' row-level security decide what comes back. The caller decides the rights: a user's JWT, on `/functions/v1/<name>` or through the connector, gives that user's; a service-role key or the operator's `invoke_function` runs as `service_role`, which bypasses row-level security. Each call starts from a clean session (`DISCARD ALL`) and is refused once the function's `timeout_ms` has run out. It uses `REALTIME_RLS_DATABASE_URL` (set by the bundled compose file) with a pool of its own, at most 5 connections per dashboard replica, opened on the first call. Without the variable, or without a caller (`verify_jwt` off, cron), the call fails with a message that says why; it never uses the admin connection. `ctx.db` is unchanged for every existing function. A statement whose text is built from a tool's arguments can switch to `service_role`, so arguments belong in parameters; see `docs/MCP-CONNECTOR.md`.
 
 ### Changed
 
-- **End-user MCP connector: a tool can no longer use `ctx.db`.** `ctx.db.query` runs as `dashboard_admin` and bypasses row-level security, so one careless tool would show every row to every connected person. A call through the connector now fails with a message that names `ctx.userDb`. A tool written for 2.18 or 2.19 that uses `ctx.db.query` must switch to `ctx.userDb.query`, or to `/rest/v1` with the forwarded token. Direct calls, cron and the operator's `invoke_function` are not affected.
-- **End-user MCP connector: `read_only` is enforced for `ctx.userDb`.** For a tool marked `"read_only": true`, `ctx.userDb` runs in a read-only transaction and Postgres refuses a write. Until now the flag was only a hint to Claude.
+- **End-user MCP connector: `read_only` is enforced for `ctx.userDb`.** For a tool marked `"read_only": true`, `ctx.userDb` runs in a read-only transaction in a call through the connector, and Postgres refuses a write. Until now the flag was only a hint to Claude.
 
 ## [2.19.0] - 2026-12-14
 

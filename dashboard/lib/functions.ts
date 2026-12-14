@@ -295,7 +295,7 @@ export async function executeFunction(
               caller,
               claims: opts.claims,
               readOnly: opts.connector?.readOnly === true,
-              timeoutMs: fn.timeout_ms,
+              deadline: started + fn.timeout_ms,
             },
             sql,
             params,

@@ -729,6 +729,12 @@ if (b.write) {
   return { wrote: true };
 }
 if (b.multi) return (await ctx.userDb.query("select 1; select 2")).rows;
+if (b.leak) {
+  await ctx.userDb.query("select set_config('app.mcpc_leak', 'x', false)");
+  return { leaked: true };
+}
+if (b.peek) return (await ctx.userDb.query("select current_setting('app.mcpc_leak', true) as v")).rows[0];
+if (b.exp) return (await ctx.userDb.query("select auth.jwt() ->> 'exp' as exp")).rows[0];
 const r = await ctx.userDb.query(
   "select body, current_user::text as role, auth.uid()::text as uid from public.mcpc_test_notes order by body");
 return { rows: r.rows };`;
@@ -765,6 +771,12 @@ return { rows: r.rows };`;
       check("...but not a row owned by someone else", res.isError === true && /row-level security/.test(res.content[0].text));
       res = await tool("userdb", { multi: true });
       check("two statements in one ctx.userDb call are refused", res.isError === true && /multiple commands/.test(res.content[0].text));
+      // pg-pool hands the next call the connection the last one released, so a
+      // session-level setting would reach it unless every call starts clean.
+      res = await tool("userdb", { leak: true });
+      const peek = await tool("userdb", { peek: true });
+      check("a session setting left by one call does not reach the next", json(res).leaked === true
+        && peek.isError === false && json(peek).v !== "x");
 
       // The same function called directly, with the JWT the connector forwarded.
       const jwt = json(await tool("userdb", { token: true })).authorization ?? "";
@@ -777,6 +789,10 @@ return { rows: r.rows };`;
       check("direct call: ctx.userDb applies the same row-level security", d.status === 200 && bodies(d.body?.rows) === "mine,written");
       d = await direct({ admin: true });
       check("direct call: ctx.db is unchanged and sees every row", d.status === 200 && d.body?.n === 3);
+      // The route passes the verified payload, not only { sub, email, role }.
+      const exp = String(JSON.parse(Buffer.from(jwt.split(" ")[1]?.split(".")[1] ?? "e30", "base64url").toString("utf8")).exp);
+      d = await direct({ exp: true });
+      check("direct call: ctx.userDb runs with the token's own claims", d.status === 200 && d.body?.exp === exp);
     }
 
     r = await http("/functions/v1/mcpc-test-echo", { method: "POST", headers: { authorization: `Bearer ${TOKEN}` } });
